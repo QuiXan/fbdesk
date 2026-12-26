@@ -106,16 +106,16 @@ static int load_file(const char *path, struct FbdeskConfig *cfg)
                 cfg->has_lock_screen = 1;
                 found = 1;
             }
-        } else if (strncmp(p, "bar_width", 9) == 0) {
+        } else if (strncmp(p, "bar_height", 10) == 0) {
             int v;
-            p += 9;
+            p += 10;
             while (*p == ' ' || *p == '\t') p++;
             if (*p == '=') p++;
             if (sscanf(p, "%d", &v) == 1) {
-                if (v < 70) v = 70;
-                if (v > 100) v = 100;
-                cfg->bar_width = v;
-                cfg->has_bar_width = 1;
+                if (v < BAR_HEIGHT_MIN) v = BAR_HEIGHT_MIN;
+                if (v > BAR_HEIGHT_MAX) v = BAR_HEIGHT_MAX;
+                cfg->bar_height = v;
+                cfg->has_bar_height = 1;
                 found = 1;
             }
         }
@@ -171,8 +171,8 @@ int config_save(const struct FbdeskConfig *cfg)
             fprintf(f, "off_timeout=%d\n", cfg->off_timeout);
         if (cfg->has_lock_screen)
             fprintf(f, "lock_screen=%d\n", cfg->lock_screen ? 1 : 0);
-        if (cfg->has_bar_width)
-            fprintf(f, "bar_width=%d\n", cfg->bar_width);
+        if (cfg->has_bar_height)
+            fprintf(f, "bar_height=%d\n", cfg->bar_height);
         if (fclose(f) == 0)
             return 0;
     }
@@ -206,14 +206,14 @@ int config_update_lock_screen(int enabled)
     return config_save(&c);
 }
 
-int config_update_bar_width(int percent)
+int config_update_bar_height(int percent)
 {
     struct FbdeskConfig c;
     config_load(&c);
-    if (percent < 70) percent = 70;
-    if (percent > 100) percent = 100;
-    c.has_bar_width = 1;
-    c.bar_width = percent;
+    if (percent < BAR_HEIGHT_MIN) percent = BAR_HEIGHT_MIN;
+    if (percent > BAR_HEIGHT_MAX) percent = BAR_HEIGHT_MAX;
+    c.has_bar_height = 1;
+    c.bar_height = percent;
     return config_save(&c);
 }
 

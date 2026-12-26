@@ -105,20 +105,29 @@ static void config_test(void)
     check(config_update_brightness(123) == 0, "save raw brightness");
     check(config_update_timeout(180) == 0, "save off timeout");
     check(config_update_lock_screen(0) == 0, "save lock-screen toggle");
-    check(config_update_bar_width(85) == 0, "save bar width");
+    check(config_update_bar_height(8) == 0, "save bar height");
     {
         struct FbdeskConfig c;
         check(config_load(&c) == 1 && c.has_area && c.has_brightness &&
-              c.has_timeout && c.has_lock_screen && c.has_bar_width &&
+              c.has_timeout && c.has_lock_screen && c.has_bar_height &&
               c.brightness == 123 && c.off_timeout == 180 &&
-              c.lock_screen == 0 && c.bar_width == 85,
-              "area, brightness, timeout, lock-screen and bar width coexist");
+              c.lock_screen == 0 && c.bar_height == 8,
+              "area, brightness, timeout, lock-screen and bar height coexist");
         touch_area_reset();
         check(config_load(&c) == 1 && !c.has_area && c.has_brightness &&
               c.brightness == 123 && c.has_timeout && c.off_timeout == 180 &&
-              c.has_lock_screen && c.lock_screen == 0 && c.has_bar_width &&
-              c.bar_width == 85,
-              "reset area keeps brightness, timeout, lock-screen and bar width");
+              c.has_lock_screen && c.lock_screen == 0 && c.has_bar_height &&
+              c.bar_height == 8,
+              "reset area keeps brightness, timeout, lock-screen and bar height");
+    }
+    check(config_update_bar_height(99) == 0, "save clamped bar height");
+    {
+        struct FbdeskConfig c;
+        check(config_load(&c) == 1 && c.has_bar_height && c.bar_height == 10,
+              "bar height clamps to 10");
+        check(config_update_bar_height(1) == 0, "save low bar height");
+        check(config_load(&c) == 1 && c.bar_height == 4,
+              "bar height clamps to 4");
     }
     touch_area_reset();
     check(touch_area_load(&b) == 0, "reset removes calibration config");

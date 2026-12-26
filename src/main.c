@@ -17,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.19"
+#define FBDESK_VERSION "0.20"
 
 static volatile sig_atomic_t g_stop;
 
@@ -315,14 +315,8 @@ int main(int argc, char **argv)
     ui.persist = 1;
     if (cfg.has_lock_screen)
         ui.lockscreen_enabled = cfg.lock_screen ? 1 : 0;
-    if (cfg.has_bar_width) {
-        int pct = cfg.bar_width;
-        if (pct < 70)
-            pct = 70;
-        if (pct > 100)
-            pct = 100;
-        ui.bar_width = pct;
-    }
+    if (cfg.has_bar_height)
+        ui_set_bar_height(&ui, cfg.bar_height);
     if (no_lock || !ui.lockscreen_enabled)
         ui.screen = SCR_HOME;
     if (cfg.has_brightness && cfg.brightness >= 1 &&

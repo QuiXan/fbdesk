@@ -117,7 +117,7 @@ struct Ui {
 
     /* layout cache, filled by ui_render() and read by touch handlers */
     int status_h, header_h, tab_h, key_h;
-    int bar_width;           /* percent of UI width, 70..100 */
+    int bar_height;          /* percent of UI height, 4..10 */
     struct Rect tab_bar_rect;
     struct Rect tab_rect[TERM_MAX_TABS];
     struct Rect tab_close_rect[TERM_MAX_TABS];
@@ -163,6 +163,7 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw);
 void ui_free(struct Ui *ui);
 void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
                                const struct UiHwInfo *hw);
+void ui_set_bar_height(struct Ui *ui, int percent);
 void ui_touch_down(struct Ui *ui, int x, int y);
 void ui_touch_move(struct Ui *ui, int x, int y);
 void ui_touch_up(struct Ui *ui, int x, int y);

@@ -414,13 +414,13 @@ static int handle_command(struct Sim *s, char *line)
         int n;
         if (sscanf(rest, "%d", &n) != 1)
             return -1;
-        if (n < 70)
-            n = 70;
-        if (n > 100)
-            n = 100;
+        if (n < 4)
+            n = 4;
+        if (n > 10)
+            n = 10;
         sim_render(s);
         sim_tap(s, s->ui.bar_slider_x0 +
-                (s->ui.bar_slider_x1 - s->ui.bar_slider_x0) * (n - 70) / 30,
+                (s->ui.bar_slider_x1 - 1 - s->ui.bar_slider_x0) * (n - 4) / 6,
                 s->ui.bar_slider_rect.y + s->ui.bar_slider_rect.h / 2);
     } else if (strcmp(cmd, "reinit-same") == 0) {
         struct UiHwInfo hw = s->ui.hw;
@@ -431,7 +431,7 @@ static int handle_command(struct Sim *s, char *line)
         printf("state screen=%s screen_off=%d kb_page=%d lock_progress=%d "
                "cursor_on=%d bright=%d raw=%d/%d timeout=%d dimmed=%d "
                "calib=%d pwr=%d pwr_action=%d hist=%d lockscreen=%d "
-               "tabs=%d active_tab=%d bar=%d activity_age_ms=%lld\n",
+               "tabs=%d active_tab=%d barh=%d activity_age_ms=%lld\n",
                sn[s->ui.screen], s->ui.screen_off, s->ui.kb_page,
                s->ui.lock_progress, s->ui.cursor_on, s->ui.sys.bright.cur,
                s->ui.sys.bright.raw, s->ui.sys.bright.max,
@@ -439,7 +439,7 @@ static int handle_command(struct Sim *s, char *line)
                s->ui.power_menu, s->ui.power_action,
                s->ui.tabs[s->ui.active_tab].hist_view,
                s->ui.lockscreen_enabled, s->ui.tab_count,
-               s->ui.active_tab, s->ui.bar_width,
+               s->ui.active_tab, s->ui.bar_height,
                sim_now_ms() - s->ui.last_activity_ms);
         fflush(stdout);
     } else if (strcmp(cmd, "shot") == 0) {
