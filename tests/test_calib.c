@@ -105,17 +105,20 @@ static void config_test(void)
     check(config_update_brightness(123) == 0, "save raw brightness");
     check(config_update_timeout(180) == 0, "save off timeout");
     check(config_update_lock_screen(0) == 0, "save lock-screen toggle");
+    check(config_update_bar_width(85) == 0, "save bar width");
     {
         struct FbdeskConfig c;
         check(config_load(&c) == 1 && c.has_area && c.has_brightness &&
-              c.has_timeout && c.has_lock_screen && c.brightness == 123 &&
-              c.off_timeout == 180 && c.lock_screen == 0,
-              "area, brightness, timeout and lock-screen coexist in config");
+              c.has_timeout && c.has_lock_screen && c.has_bar_width &&
+              c.brightness == 123 && c.off_timeout == 180 &&
+              c.lock_screen == 0 && c.bar_width == 85,
+              "area, brightness, timeout, lock-screen and bar width coexist");
         touch_area_reset();
         check(config_load(&c) == 1 && !c.has_area && c.has_brightness &&
               c.brightness == 123 && c.has_timeout && c.off_timeout == 180 &&
-              c.has_lock_screen && c.lock_screen == 0,
-              "reset area keeps brightness, timeout and lock-screen");
+              c.has_lock_screen && c.lock_screen == 0 && c.has_bar_width &&
+              c.bar_width == 85,
+              "reset area keeps brightness, timeout, lock-screen and bar width");
     }
     touch_area_reset();
     check(touch_area_load(&b) == 0, "reset removes calibration config");

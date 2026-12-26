@@ -372,18 +372,74 @@ static int handle_command(struct Sim *s, char *line)
         sim_render(s);
         sim_tap(s, s->ui.lock_switch_rect.x + s->ui.lock_switch_rect.w / 2,
                 s->ui.lock_switch_rect.y + s->ui.lock_switch_rect.h / 2);
+    } else if (strcmp(cmd, "tab-add") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.tab_add_rect.x + s->ui.tab_add_rect.w / 2,
+                s->ui.tab_add_rect.y + s->ui.tab_add_rect.h / 2);
+    } else if (strcmp(cmd, "tab") == 0) {
+        int n;
+        if (sscanf(rest, "%d", &n) != 1 || n < 1 || n > s->ui.tab_count)
+            return -1;
+        sim_render(s);
+        sim_tap(s, s->ui.tab_rect[n - 1].x + s->ui.tab_rect[n - 1].w / 2,
+                s->ui.tab_rect[n - 1].y + s->ui.tab_rect[n - 1].h / 2);
+    } else if (strcmp(cmd, "tab-close") == 0) {
+        int n;
+        if (sscanf(rest, "%d", &n) != 1 || n < 1 || n > s->ui.tab_count)
+            return -1;
+        sim_render(s);
+        sim_tap(s, s->ui.tab_close_rect[n - 1].x +
+                s->ui.tab_close_rect[n - 1].w / 2,
+                s->ui.tab_close_rect[n - 1].y +
+                s->ui.tab_close_rect[n - 1].h / 2);
+    } else if (strcmp(cmd, "tab-ok") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.tab_confirm_ok.x + s->ui.tab_confirm_ok.w / 2,
+                s->ui.tab_confirm_ok.y + s->ui.tab_confirm_ok.h / 2);
+    } else if (strcmp(cmd, "tab-cancel") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.tab_confirm_cancel.x +
+                s->ui.tab_confirm_cancel.w / 2,
+                s->ui.tab_confirm_cancel.y +
+                s->ui.tab_confirm_cancel.h / 2);
+    } else if (strcmp(cmd, "bar-minus") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.bar_minus_rect.x + s->ui.bar_minus_rect.w / 2,
+                s->ui.bar_minus_rect.y + s->ui.bar_minus_rect.h / 2);
+    } else if (strcmp(cmd, "bar-plus") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.bar_plus_rect.x + s->ui.bar_plus_rect.w / 2,
+                s->ui.bar_plus_rect.y + s->ui.bar_plus_rect.h / 2);
+    } else if (strcmp(cmd, "bar-set") == 0) {
+        int n;
+        if (sscanf(rest, "%d", &n) != 1)
+            return -1;
+        if (n < 70)
+            n = 70;
+        if (n > 100)
+            n = 100;
+        sim_render(s);
+        sim_tap(s, s->ui.bar_slider_x0 +
+                (s->ui.bar_slider_x1 - s->ui.bar_slider_x0) * (n - 70) / 30,
+                s->ui.bar_slider_rect.y + s->ui.bar_slider_rect.h / 2);
+    } else if (strcmp(cmd, "reinit-same") == 0) {
+        struct UiHwInfo hw = s->ui.hw;
+        ui_reinit_preserving_term(&s->ui, s->ui.w, s->ui.h, &hw);
+        sim_render(s);
     } else if (strcmp(cmd, "state") == 0) {
         static const char *const sn[] = { "HOME", "TERM", "SETTINGS", "LOCK" };
         printf("state screen=%s screen_off=%d kb_page=%d lock_progress=%d "
                "cursor_on=%d bright=%d raw=%d/%d timeout=%d dimmed=%d "
                "calib=%d pwr=%d pwr_action=%d hist=%d lockscreen=%d "
-               "activity_age_ms=%lld\n",
+               "tabs=%d active_tab=%d bar=%d activity_age_ms=%lld\n",
                sn[s->ui.screen], s->ui.screen_off, s->ui.kb_page,
                s->ui.lock_progress, s->ui.cursor_on, s->ui.sys.bright.cur,
                s->ui.sys.bright.raw, s->ui.sys.bright.max,
                s->ui.off_timeout, s->ui.dimmed, s->ui.calib_requested,
-               s->ui.power_menu, s->ui.power_action, s->ui.hist_view,
-               s->ui.lockscreen_enabled,
+               s->ui.power_menu, s->ui.power_action,
+               s->ui.tabs[s->ui.active_tab].hist_view,
+               s->ui.lockscreen_enabled, s->ui.tab_count,
+               s->ui.active_tab, s->ui.bar_width,
                sim_now_ms() - s->ui.last_activity_ms);
         fflush(stdout);
     } else if (strcmp(cmd, "shot") == 0) {

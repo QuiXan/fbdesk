@@ -17,7 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.18"
+#define FBDESK_VERSION "0.19"
 
 static volatile sig_atomic_t g_stop;
 
@@ -315,6 +315,14 @@ int main(int argc, char **argv)
     ui.persist = 1;
     if (cfg.has_lock_screen)
         ui.lockscreen_enabled = cfg.lock_screen ? 1 : 0;
+    if (cfg.has_bar_width) {
+        int pct = cfg.bar_width;
+        if (pct < 70)
+            pct = 70;
+        if (pct > 100)
+            pct = 100;
+        ui.bar_width = pct;
+    }
     if (no_lock || !ui.lockscreen_enabled)
         ui.screen = SCR_HOME;
     if (cfg.has_brightness && cfg.brightness >= 1 &&
@@ -368,10 +376,14 @@ int main(int argc, char **argv)
             ui.sys.bright.available ? ui.sys.bright.path : "not found",
             ui.sys.has_ip ? ui.sys.ip : "no IPv4");
 
+desktop_loop:
     while (!g_stop) {
-        struct pollfd pfd[2];
+        struct pollfd pfd[1 + TERM_MAX_TABS];
         int nfds = 1;
-        int pr, tfd;
+        int pr;
+        int tab_map[TERM_MAX_TABS];
+        int tab_poll = 0;
+        int ti;
         time_t now;
 
         if (ui.dirty_valid && !ui.screen_off) {
@@ -398,12 +410,17 @@ int main(int argc, char **argv)
         /* While the screen is off there is no visible terminal, so do not
          * poll/parse pty output and only wake once a second for the idle
          * bookkeeping; touch events still wake poll immediately. */
-        tfd = ui.screen_off ? -1 : ui_term_fd(&ui);
-        if (tfd >= 0) {
-            pfd[1].fd = tfd;
-            pfd[1].events = POLLIN;
-            pfd[1].revents = 0;
-            nfds = 2;
+        if (!ui.screen_off) {
+            for (ti = 0; ti < TERM_MAX_TABS; ti++) {
+                int fd = ui_term_fd_at(&ui, ti);
+                if (fd < 0)
+                    continue;
+                pfd[nfds].fd = fd;
+                pfd[nfds].events = POLLIN;
+                pfd[nfds].revents = 0;
+                tab_map[tab_poll++] = ti;
+                nfds++;
+            }
         }
         pr = poll(pfd, nfds,
                   ui.screen_off ? 1000 :
@@ -452,8 +469,21 @@ int main(int argc, char **argv)
             if (ui.calib_requested || ui.power_action)
                 break;
         }
-        if (nfds == 2 && (pfd[1].revents & (POLLIN | POLLHUP | POLLERR)))
-            ui_term_pump(&ui);
+        for (ti = 0; ti < tab_poll; ti++) {
+            int pi = 1 + ti;
+            int fd, idx;
+            if (!(pfd[pi].revents & (POLLIN | POLLHUP | POLLERR)))
+                continue;
+            /* A tab may have been closed/switched by the touch handling
+             * above; locate the tab again by its pty fd. */
+            fd = pfd[pi].fd;
+            for (idx = 0; idx < TERM_MAX_TABS; idx++) {
+                if (ui_term_fd_at(&ui, idx) == fd) {
+                    ui_term_pump_at(&ui, idx);
+                    break;
+                }
+            }
+        }
         now = time(NULL);
         ui_tick(&ui, now);
     }
@@ -461,6 +491,78 @@ int main(int argc, char **argv)
     {
         int want_calib = ui.calib_requested;
         int power_action = ui.power_action;
+
+        if (want_calib) {
+            int rc;
+
+            /* Run the calibration in this process instead of re-execing:
+             * the terminal pty sessions and their scrollback live in this
+             * process and must keep running while the area changes. */
+            ui.calib_requested = 0;
+            touch_close(&td);
+            fbdev_close(&fb);
+            rc = calibration_run(fb_path, touch_path, swap_req, flip_x,
+                                 flip_y, grab);
+            if (fbdev_open(&fb, fb_path, err, sizeof(err)) != 0) {
+                fprintf(stderr, "fbdesk: framebuffer after calibration: %s\n",
+                        err);
+                ui_free(&ui);
+                return 1;
+            }
+            config_load(&cfg);
+            fbdev_clear(&fb);
+            if (cfg.has_area) {
+                struct TouchArea ta = cfg.area;
+                if (ta.x >= 0 && ta.y >= 0 && ta.w > 0 && ta.h > 0 &&
+                    ta.x + ta.w <= fb.phys_w && ta.y + ta.h <= fb.phys_h &&
+                    ta.w >= fb.phys_w * 60 / 100 &&
+                    ta.h >= fb.phys_h * 30 / 100) {
+                    fbdev_set_area(&fb, ta.x, ta.y, ta.w, ta.h);
+                } else {
+                    fprintf(stderr, "fbdesk: saved touch area is invalid for "
+                                    "%dx%d, ignoring\n",
+                            fb.phys_w, fb.phys_h);
+                }
+            }
+            memset(&td, 0, sizeof(td));
+            td.fd = -1;
+            memset(&hw, 0, sizeof(hw));
+            hw.fb_w = fb.gfx.w;
+            hw.fb_h = fb.gfx.h;
+            hw.fb_bpp = fb.gfx.bpp;
+            snprintf(hw.fb_path, sizeof(hw.fb_path), "%s", fb.path);
+            snprintf(hw.fb_id, sizeof(hw.fb_id), "%s", fb.id);
+            if (!no_touch) {
+                if (touch_open(&td, touch_path, fb.phys_w, fb.phys_h,
+                               swap_req, flip_x, flip_y, grab, err,
+                               sizeof(err)) == 0) {
+                    hw.touch_present = 1;
+                    snprintf(hw.touch_path, sizeof(hw.touch_path), "%s",
+                             td.path);
+                    snprintf(hw.touch_name, sizeof(hw.touch_name), "%s",
+                             td.name);
+                    snprintf(hw.touch_summary, sizeof(hw.touch_summary),
+                             "raw %ux%u -> %dx%d, swap=%d flipx=%d flipy=%d",
+                             (unsigned)td.info.x_range,
+                             (unsigned)td.info.y_range, td.sw, td.sh,
+                             td.info.swap, td.info.flip_x, td.info.flip_y);
+                } else {
+                    fprintf(stderr, "fbdesk: touch after calibration: %s\n",
+                            err);
+                    snprintf(hw.touch_summary, sizeof(hw.touch_summary),
+                             "not detected");
+                }
+            } else {
+                snprintf(hw.touch_summary, sizeof(hw.touch_summary),
+                         "disabled");
+            }
+            ui_reinit_preserving_term(&ui, fb.gfx.w, fb.gfx.h, &hw);
+            fprintf(stderr, "fbdesk: reloaded after calibration: "
+                            "area %dx%d at (%d,%d), rc=%d\n",
+                    fb.gfx.w, fb.gfx.h, fb.gfx.origin_x, fb.gfx.origin_y,
+                    rc);
+            goto desktop_loop;
+        }
         if (wake_locked)
             write_file("/sys/power/wake_unlock", "fbdesk");
         if (power_action) {
@@ -477,8 +579,6 @@ int main(int argc, char **argv)
         ui_free(&ui);
         touch_close(&td);
         fbdev_close(&fb);
-        if (want_calib)
-            exec_self(argv, 1, 0);
     }
     return 0;
 }

@@ -15,8 +15,8 @@ fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或�
 需要 `aarch64-linux-gnu-gcc`。默认构建 glibc 静态版：
 
 ```sh
-make                 # ./fbdesk，约 905 KiB
-make musl            # ./fbdesk，约 194 KiB（更小，推荐）
+make                 # ./fbdesk，约 1 MiB
+make musl            # ./fbdesk，约 258 KiB（更小，推荐）
 make sim             # x86 模拟器 ./sim（需要 host cc）
 make test            # 触摸映射/protocol A/B + 终端解析器单元测试
 ./fbdesk --scan-input   # 在目标机上列出所有 input event 节点（诊断）
@@ -38,7 +38,10 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ![home pressed](docs/screenshots/home-pressed.png)
 ![term](docs/screenshots/term.png)
 ![term symbols](docs/screenshots/term-symbols.png)
+![term tabs](docs/screenshots/term-tabs.png)
+![tab close confirmation](docs/screenshots/tab-close-confirm.png)
 ![setting](docs/screenshots/settings.png)
+![settings width](docs/screenshots/settings-width.png)
 ![calibrated home](docs/screenshots/home-calibrated.png)
 ![calibration](docs/screenshots/calibration-done.png)
 ![power menu](docs/screenshots/power-menu.png)
@@ -82,6 +85,9 @@ Linux framebuffer 的输出。）
   `term`/`setting` 的应用标题栏保持 7%。电池从
   `/sys/class/power_supply/*` 读取（优先 `battery/capacity`，否则用
   `charge_now/full` 或 `energy_now/full`）；没有电池时显示 `AC`。
+- 顶部栏宽度：设置页的 `status width` 滑块把状态栏、应用标题栏和终端
+  标签栏同时收窄到屏幕宽度的 70%–100%，三段栏宽度一致并水平居中；
+  两侧留黑。`-`/`+` 按 1% 微调，结果保存到配置的 `bar_width` 字段。
 - 电源菜单：点击状态栏右侧的电池图标（或百分比）弹出四项：
   `lock`（锁屏）、`screen off`（熄屏）、`reboot`（重启）、`power off`
   （关机）。按钮使用大字号和大尺寸；重启和关机需要再点一次 `confirm`，
@@ -115,10 +121,11 @@ Linux framebuffer 的输出。）
   正方形，边长等于滑块厚度（`24*u`），每按一次亮度原始值变化 1。锁屏
   需要从滑块头起拖，≥85% 解锁。
 - 按钮松手触发：键盘、主页图标、标题栏 `< back`/`hide|kb`、亮度 `-`/`+`、
-  `lock screen` 开关、电池图标和电源菜单按钮都在**手指松开**时才生效；
-  按下只高亮。键盘可以在按住时滑到另一个键再松手，以松手位置为准；主页
-  图标、亮度 `-`/`+`、电源菜单选项也支持滑动改选。滑杆和锁屏滑块保持
-  按下即开始拖动、松手结算。
+  `status width` 的 `-`/`+`、`lock screen` 开关、电池图标、电源菜单按钮，
+  以及终端标签栏里的标签、`x` 和 `+` 都在**手指松开**时才生效；按下只
+  高亮。键盘可以在按住时滑到另一个键再松手，以松手位置为准；主页图标、
+  亮度 `-`/`+`、电源菜单选项也支持滑动改选。滑杆和锁屏滑块保持按下即
+  开始拖动、松手结算。
 - 亮度显示：设置页显示原始值 `当前/最大值`（例如 `150/255`，最大值从
   `max_brightness` 动态读取，最小有效值 1）；滑块和按钮都按原始值 1 步进。
   `--brightness N` 命令行参数按 1..100 的百分比解释。
@@ -131,8 +138,9 @@ Linux framebuffer 的输出。）
   - `touch_area`：校准出的可触摸矩形；
   - `brightness`：原始背光值（不是百分比）；
   - `off_timeout`：熄屏时间秒数（0 表示永不）；
-  - `lock_screen`：是否启用锁屏页（1 启用，0 关闭）。
-  设置里改亮度或熄屏时间、完成校准都会保留其它字段；启动时自动加载，
+  - `lock_screen`：是否启用锁屏页（1 启用，0 关闭）；
+  - `bar_width`：顶部栏宽度百分比（70–100）。
+  设置里改亮度、熄屏时间或栏宽、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
 - UI 缩放基准 `u` 使用四舍五入，并保证主页三个图标不超宽：校准后的可用
   区域往往只比整屏窄几个像素，可以按 3 倍渲染。重新执行自身时使用真实
@@ -142,8 +150,9 @@ Linux framebuffer 的输出。）
   - 先从左边缘横拖到右边缘，松手；
   - 再从最上方竖拖到能摸到的最下方（进入死区后线会自动停），松手。
   - 两条笔画分别达到屏宽 70% / 屏高 35% 后，取所有触摸点的包围盒作为新的
-    可触摸矩形；显示 `Calibrated: WxH at (x,y)` 约 0.9 秒后保存并重新加载
-    桌面（直接进主页，跳过锁屏）。不可触摸区域会被涂黑，不绘制内容。
+    可触摸矩形；显示 `Calibrated: WxH at (x,y)` 约 0.9 秒后保存，并在当前
+    进程内按新区域重新布局（不重启进程）。终端标签、pty 会话和正在运行的
+    程序会保留，屏幕回到主页。不可触摸区域会被涂黑，不绘制内容。
   - 校准结果存到 `$FBDESK_CONFIG`，否则 `$HOME/.config/fbdesk.conf`、
     `/root/.config/fbdesk.conf`、`/data/local/tmp/fbdesk.conf` 中第一个可写
     路径。桌面启动时自动加载。
@@ -160,6 +169,11 @@ Linux framebuffer 的输出。）
   和拷贝的像素量大幅减少。
 - 终端：
   - 打开时自动弹出屏幕键盘，可点右上角 `hide`/`kb` 收起或展开。
+  - 终端子进程启动时切换到 `$HOME`；未设置 `HOME` 时 root 使用 `/`，
+    普通用户使用 `/tmp`。
+  - 多标签：标题栏下方是标签栏，右侧 `+` 新建标签（最多 5 个），每个标签
+    右侧 `x` 关闭。关闭时有前台程序或子进程的标签会先弹出确认框；后台
+    标签的 pty 输出也会继续读取，切换标签保留各自的屏幕和回滚历史。
   - 真实 pty + shell（`/bin/sh`，没有则 `/system/bin/sh`；可用环境变量
     `FBDESK_SHELL` 覆盖），支持管道、重定向、Ctrl-C 等正常终端操作。
   - 底部的 `?123`/`abc` 键用于切换数字/符号页。
@@ -176,12 +190,13 @@ Linux framebuffer 的输出。）
 - 设置：
   - 亮度 `-` / `+` 按原始值 1 步进，滑块可拖动；最小保留 1，避免纯触摸
     下把屏幕调到全黑无法恢复。
+  - `status width` 同样带 `-`/`+` 和滑块，控制顶部栏宽度。
   - 显示当前 framebuffer、触摸节点和映射、电池、背光路径、网络接口等
     诊断信息。
 - 默认写 `/sys/power/wake_lock` 防止 Android 在桌面上时自动灭屏，
   `--no-wake-lock` 可关闭。
-- 静态链接、无运行时依赖。musl arm64 版本约 194 KiB；glibc 静态版本
-  约 905 KiB。
+- 静态链接、无运行时依赖。musl arm64 版本约 258 KiB；glibc 静态版本
+  约 1 MiB。
 
 ## 运行
 
@@ -225,17 +240,6 @@ TZ=Asia/Shanghai fbdesk --fb /dev/fb0 --grab
 wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 `/etc/localtime` 的 Android 根命名空间里，用 `TZ=Asia/Shanghai` 之类
 指定时区，否则会显示 UTC。
-
-## 验证
-
-- `make test` 覆盖触摸映射、protocol A/B 解析、VT 解析/回滚/resize、
-  校准配置读写、十字笔画/包围盒判定、短笔画拒绝，以及丢失 UP 时新 DOWN
-  收尾旧笔画。
-- x86 模拟器用真实 pty 和 `/bin/sh` 验证屏幕键盘输入、Shift、Ctrl-C、
-  符号页、回滚滑动、键盘收起/展开、shell 重启、亮度按钮/滑条和设置页。
-- 预编译的 arm64 musl 二进制在 `qemu-aarch64` 下对真实 Linux
-  framebuffer（vmwgfx，1280x800，32bpp）运行并显示主页；读回的
-  framebuffer 画面见“效果图”。
 
 ## 触摸自动更正的细节
 
@@ -308,7 +312,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
   （`?1049h`，所以 `vim`/`top` 这类全屏程序显示会乱）、复制粘贴和鼠标。
 - 只跟随主触摸点；不支持双指缩放/多点手势。
 - 主页只提供 `term`、`setting`、`calib` 三个入口；没有多窗口、应用切换、
-  壁纸或动画。
+  壁纸或动画。终端标签最多 5 个。
 - 状态栏不显示 Wi-Fi 信号、SSID、温度、CPU 占用等信息；只显示时间、
   IPv4 和电池。
 - 没有硬件按键、USB 键盘鼠标或屏幕旋转支持。
@@ -339,7 +343,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
 src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、可用区域
 src/calib.c      整屏“十”字触摸校准界面
-src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen）
+src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_width）
 src/gfx.c        矩形/圆角/8x16 位图文字绘制（支持 clip 和原点偏移）
 src/font8x16.h   8x16 VGA 位图字体（来源见文件头）
 src/input.c      evdev 触摸屏扫描、protocol A/B 解析、坐标自动映射

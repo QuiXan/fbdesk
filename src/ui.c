@@ -12,6 +12,7 @@
 #define KB_COLS 13
 #define WAKE_DOUBLE_TAP_MS 500
 #define SLIDER_TH_U 24
+#define ACTIVE_TAB(ui) (&(ui)->tabs[(ui)->active_tab])
 
 /* screen-off timeout stops in seconds; 0 means never */
 static const int timeout_stops[] = { 30, 60, 180, 300, 600, 1800, 0 };
@@ -274,6 +275,19 @@ static void mark_brightness_panel(struct Ui *ui)
     ui_mark_dirty(ui, 0, top, ui->w, 82 * ui->u);
 }
 
+static void mark_top_bars(struct Ui *ui)
+{
+    ui_mark_dirty(ui, 0, 0, ui->w, ui->status_h + ui->header_h + ui->tab_h);
+}
+
+static void mark_bar_width_row(struct Ui *ui)
+{
+    if (ui->bar_minus_rect.h <= 0)
+        return;
+    ui_mark_dirty(ui, 0, ui->bar_minus_rect.y - 28 * ui->u, ui->w,
+                  28 * ui->u + ui->bar_minus_rect.h + 10 * ui->u);
+}
+
 /* The home icons draw a pressed border outside their rect; only repaint the
  * affected icon area when the selected icon changes. */
 static void mark_home_icon(struct Ui *ui, int i)
@@ -319,13 +333,13 @@ static void mark_term_cursor(struct Ui *ui)
 {
     int cw, ch;
 
-    if (ui->screen != SCR_TERM || !ui->term_started || ui->hist_view > 0 ||
-        !ui->vt.cursor_visible)
+    if (ui->screen != SCR_TERM || !ACTIVE_TAB(ui)->started || ACTIVE_TAB(ui)->hist_view > 0 ||
+        !ACTIVE_TAB(ui)->vt.cursor_visible)
         return;
     cw = 8 * ui->term_fs;
     ch = 16 * ui->term_fs;
-    ui_mark_dirty(ui, ui->term_x + ui->vt.cx * cw,
-                  ui->term_y + ui->vt.cy * ch, cw, ch);
+    ui_mark_dirty(ui, ui->term_x + ACTIVE_TAB(ui)->vt.cx * cw,
+                  ui->term_y + ACTIVE_TAB(ui)->vt.cy * ch, cw, ch);
 }
 
 static void cursor_reset(struct Ui *ui)
@@ -336,8 +350,9 @@ static void cursor_reset(struct Ui *ui)
 
 int ui_cursor_blink_active(const struct Ui *ui)
 {
-    return !ui->screen_off && !ui->power_menu && ui->screen == SCR_TERM &&
-           ui->term_started && ui->vt.cursor_visible && ui->hist_view == 0;
+    return !ui->screen_off && !ui->power_menu && !ui->tab_close_confirm &&
+           ui->screen == SCR_TERM && ACTIVE_TAB(ui)->started &&
+           ACTIVE_TAB(ui)->vt.cursor_visible && ACTIVE_TAB(ui)->hist_view == 0;
 }
 
 static void cursor_blink_tick(struct Ui *ui)
@@ -360,7 +375,7 @@ static void calc_term_geom(struct Ui *ui)
     int u = ui->u;
     int fs = max_int(2, u - 1);
     int pad = 4 * u;
-    int top = ui->status_h + ui->header_h + 2 * u;
+    int top = ui->status_h + ui->header_h + ui->tab_h + 2 * u;
     int bot = ui->kb_visible ? ui->h - KB_ROWS * ui->key_h : ui->h;
     int sb_w = max_int(8, 8 * u);
     int sb_gap = max_int(2, u);
@@ -381,7 +396,7 @@ static void calc_term_geom(struct Ui *ui)
     ui->term_y = top;
     ui->term_cols = cols;
     ui->term_rows = rows;
-    ui->term_text_top = ui->status_h + ui->header_h;
+    ui->term_text_top = ui->status_h + ui->header_h + ui->tab_h;
     ui->term_text_bottom = bot;
     ui->term_sb_x = ui->w - pad - sb_w;
     ui->term_sb_y = top;
@@ -389,116 +404,247 @@ static void calc_term_geom(struct Ui *ui)
     ui->term_sb_h = rows * 16 * fs;
 }
 
+static void term_tab_start(struct Ui *ui, int idx)
+{
+    struct TermTab *t;
+    char err[128];
+
+    if (idx < 0 || idx >= TERM_MAX_TABS)
+        return;
+    t = &ui->tabs[idx];
+    if (t->started)
+        return;
+    vt_init(&t->vt, ui->term_cols, ui->term_rows);
+    t->started = 1;
+    t->exit_shown = 0;
+    t->error_shown = 0;
+    t->hist_view = 0;
+    if (shell_start(&t->sh, ui->term_cols, ui->term_rows, err, sizeof(err)) != 0) {
+        char buf[512];
+        snprintf(t->error, sizeof(t->error), "%s", err);
+        snprintf(buf, sizeof(buf), "\r\n%s\r\n", t->error);
+        vt_feed(&t->vt, (const unsigned char *)buf, strlen(buf));
+        t->error_shown = 1;
+    }
+}
+
 static void term_message(struct Ui *ui, const char *text)
 {
     char buf[512];
     int n;
+    struct TermTab *t = ACTIVE_TAB(ui);
 
-    if (!ui->term_started || !ui->vt.grid)
+    if (!t->started || !t->vt.grid)
         return;
     n = snprintf(buf, sizeof(buf), "\r\n%s\r\n", text);
     if (n > 0)
-        vt_feed(&ui->vt, (const unsigned char *)buf, (size_t)min_int(n, (int)sizeof(buf) - 1));
+        vt_feed(&t->vt, (const unsigned char *)buf,
+                (size_t)min_int(n, (int)sizeof(buf) - 1));
 }
 
 static void term_ensure(struct Ui *ui)
 {
-    char err[128];
-
     calc_term_geom(ui);
-    if (ui->term_started)
-        return;
-    vt_init(&ui->vt, ui->term_cols, ui->term_rows);
-    ui->term_started = 1;
-    ui->term_exit_shown = 0;
-    ui->term_error_shown = 0;
-    ui->hist_view = 0;
-    if (shell_start(&ui->sh, ui->term_cols, ui->term_rows, err, sizeof(err)) != 0) {
-        snprintf(ui->term_error, sizeof(ui->term_error), "%s", err);
-        term_message(ui, ui->term_error);
-        ui->term_error_shown = 1;
+    if (ui->tab_count <= 0) {
+        memset(&ui->tabs[0], 0, sizeof(ui->tabs[0]));
+        ui->tabs[0].sh.fd = -1;
+        ui->active_tab = 0;
+        ui->tab_count = 1;
     }
+    if (ui->active_tab < 0 || ui->active_tab >= ui->tab_count)
+        ui->active_tab = ui->tab_count - 1;
+    term_tab_start(ui, ui->active_tab);
 }
 
 static void term_sync(struct Ui *ui, int reset_view)
 {
     int cleared = 0;
+    struct TermTab *t = ACTIVE_TAB(ui);
 
     calc_term_geom(ui);
-    if (!ui->term_started || !ui->vt.grid)
+    if (!t->started || !t->vt.grid)
         return;
-    if (ui->vt.cols != ui->term_cols || ui->vt.rows != ui->term_rows) {
-        cleared = vt_resize(&ui->vt, ui->term_cols, ui->term_rows);
-        shell_resize(&ui->sh, ui->term_cols, ui->term_rows);
+    if (t->vt.cols != ui->term_cols || t->vt.rows != ui->term_rows) {
+        cleared = vt_resize(&t->vt, ui->term_cols, ui->term_rows);
+        shell_resize(&t->sh, ui->term_cols, ui->term_rows);
     }
     if (reset_view || cleared)
-        ui->hist_view = 0;
-    if (ui->hist_view > ui->vt.hist_count)
-        ui->hist_view = ui->vt.hist_count;
+        t->hist_view = 0;
+    if (t->hist_view > t->vt.hist_count)
+        t->hist_view = t->vt.hist_count;
 }
 
 static void term_restart(struct Ui *ui)
 {
+    struct TermTab *t = ACTIVE_TAB(ui);
     char err[128];
 
-    if (!ui->term_started) {
+    if (!t->started) {
         term_ensure(ui);
         return;
     }
-    shell_stop(&ui->sh);
+    shell_stop(&t->sh);
     term_sync(ui, 1);
-    if (shell_start(&ui->sh, ui->term_cols, ui->term_rows, err, sizeof(err)) == 0) {
-        ui->term_exit_shown = 0;
-        ui->term_error_shown = 0;
+    if (shell_start(&t->sh, ui->term_cols, ui->term_rows, err, sizeof(err)) == 0) {
+        t->exit_shown = 0;
+        t->error_shown = 0;
     } else {
-        snprintf(ui->term_error, sizeof(ui->term_error), "%s", err);
-        term_message(ui, ui->term_error);
-        ui->term_exit_shown = 1;
+        snprintf(t->error, sizeof(t->error), "%s", err);
+        term_message(ui, t->error);
+        t->exit_shown = 1;
     }
-    ui->hist_view = 0;
+    t->hist_view = 0;
 }
 
-int ui_term_fd(const struct Ui *ui)
+static void term_reset_drag(struct Ui *ui)
 {
-    if (!ui->term_started || !ui->sh.running || ui->sh.fd < 0)
-        return -1;
-    return ui->sh.fd;
+    ui->active_ctl = CTL_NONE;
+    ui->active_key = -1;
+    ui->term_scroll_drag = 0;
+    ui->term_sb_drag = 0;
+    ui->term_sb_grab = 0;
 }
 
-int ui_term_pump(struct Ui *ui)
+static void term_activate_tab(struct Ui *ui, int idx)
+{
+    if (idx < 0 || idx >= ui->tab_count || idx == ui->active_tab)
+        return;
+    ui->active_tab = idx;
+    term_reset_drag(ui);
+    calc_term_geom(ui);
+    term_sync(ui, 0);
+    cursor_reset(ui);
+    ui_mark_all(ui);
+}
+
+static int term_add_tab(struct Ui *ui)
+{
+    int idx;
+
+    calc_term_geom(ui);
+    if (ui->tab_count >= TERM_MAX_TABS)
+        return -1;
+    idx = ui->tab_count;
+    memset(&ui->tabs[idx], 0, sizeof(ui->tabs[idx]));
+    ui->tabs[idx].sh.fd = -1;
+    ui->tab_count++;
+    ui->active_tab = idx;
+    term_tab_start(ui, idx);
+    term_reset_drag(ui);
+    cursor_reset(ui);
+    ui_mark_all(ui);
+    return idx;
+}
+
+static void term_close_tab(struct Ui *ui, int idx)
+{
+    struct TermTab *t;
+    int i;
+
+    if (idx < 0 || idx >= ui->tab_count)
+        return;
+    t = &ui->tabs[idx];
+    if (t->started) {
+        shell_stop(&t->sh);
+        vt_free(&t->vt);
+    }
+    for (i = idx; i + 1 < ui->tab_count; i++)
+        ui->tabs[i] = ui->tabs[i + 1];
+    memset(&ui->tabs[ui->tab_count - 1], 0,
+           sizeof(ui->tabs[ui->tab_count - 1]));
+    ui->tabs[ui->tab_count - 1].sh.fd = -1;
+    ui->tab_count--;
+    ui->tab_close_confirm = 0;
+    ui->tab_close_index = -1;
+    term_reset_drag(ui);
+    if (ui->tab_count <= 0) {
+        ui->tab_count = 0;
+        ui->active_tab = 0;
+        ui->screen = SCR_HOME;
+        ui_mark_all(ui);
+        return;
+    }
+    if (ui->active_tab > idx)
+        ui->active_tab--;
+    else if (ui->active_tab >= ui->tab_count)
+        ui->active_tab = ui->tab_count - 1;
+    calc_term_geom(ui);
+    term_sync(ui, 0);
+    cursor_reset(ui);
+    ui_mark_all(ui);
+}
+
+static int term_tab_busy(struct Ui *ui, int idx)
+{
+    if (idx < 0 || idx >= ui->tab_count)
+        return 0;
+    return ui->tabs[idx].started && shell_busy(&ui->tabs[idx].sh);
+}
+
+int ui_term_fd_at(const struct Ui *ui, int idx)
+{
+    if (idx < 0 || idx >= ui->tab_count)
+        return -1;
+    if (!ui->tabs[idx].started || !ui->tabs[idx].sh.running ||
+        ui->tabs[idx].sh.fd < 0)
+        return -1;
+    return ui->tabs[idx].sh.fd;
+}
+
+int ui_term_pump_at(struct Ui *ui, int idx)
 {
     char buf[4096];
     int any = 0, i;
+    struct TermTab *t;
 
-    if (!ui->term_started || !ui->sh.running)
+    if (idx < 0 || idx >= ui->tab_count)
+        return 0;
+    t = &ui->tabs[idx];
+    if (!t->started || !t->sh.running)
         return 0;
     for (i = 0; i < 16; i++) {
-        int r = shell_read(&ui->sh, buf, sizeof(buf));
+        int r = shell_read(&t->sh, buf, sizeof(buf));
         if (r > 0) {
-            vt_feed(&ui->vt, (const unsigned char *)buf, (size_t)r);
+            vt_feed(&t->vt, (const unsigned char *)buf, (size_t)r);
             any = 1;
             continue;
         }
         if (r == 0)
             break;
-        shell_stop(&ui->sh);
-        if (!ui->term_exit_shown) {
-            vt_feed(&ui->vt,
+        shell_stop(&t->sh);
+        if (!t->exit_shown) {
+            vt_feed(&t->vt,
                     (const unsigned char *)"\r\n[shell exited - press Enter to restart]\r\n",
                     strlen("\r\n[shell exited - press Enter to restart]\r\n"));
-            ui->term_exit_shown = 1;
+            t->exit_shown = 1;
             any = 1;
         }
         break;
     }
     if (any) {
-        if (ui->hist_view > ui->vt.hist_count)
-            ui->hist_view = ui->vt.hist_count;
-        cursor_reset(ui);
-        if (ui->screen == SCR_TERM)
-            ui_mark_dirty(ui, 0, ui->term_text_top, ui->w,
-                          ui->term_text_bottom - ui->term_text_top);
+        if (t->hist_view > t->vt.hist_count)
+            t->hist_view = t->vt.hist_count;
+        if (idx == ui->active_tab) {
+            cursor_reset(ui);
+            if (ui->screen == SCR_TERM)
+                ui_mark_dirty(ui, 0, ui->term_text_top, ui->w,
+                              ui->term_text_bottom - ui->term_text_top);
+        }
     }
+    return any;
+}
+
+int ui_term_fd(const struct Ui *ui)
+{
+    return ui_term_fd_at(ui, ui->active_tab);
+}
+
+int ui_term_pump(struct Ui *ui)
+{
+    int i, any = 0;
+
+    for (i = 0; i < ui->tab_count; i++)
+        any |= ui_term_pump_at(ui, i);
     return any;
 }
 
@@ -538,14 +684,19 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     /* Status bar is 6% of the panel height; app title bars stay at 7%. */
     ui->status_h = max_int(30, h * 6 / 100);
     ui->header_h = max_int(32, h * 7 / 100);
+    ui->tab_h = max_int(30, h * 6 / 100);
     ui->key_h = min_int(46 * ui->u, max_int(20, h * 36 / 100 / KB_ROWS));
     ui->screen = SCR_LOCK;
     ui->active_key = -1;
+    ui->bar_width = 100;
+    ui->tab_close_index = -1;
     ui->term_fs = max_int(2, ui->u - 1);
     ui->term_cols = 0;
     ui->term_rows = 0;
-    ui->sh.fd = -1;
-    ui->sh.pid = 0;
+    for (int i = 0; i < TERM_MAX_TABS; i++) {
+        ui->tabs[i].sh.fd = -1;
+        ui->tabs[i].sh.pid = 0;
+    }
     if (hw) {
         ui->hw = *hw;
         ui->hw.fb_path[sizeof(ui->hw.fb_path) - 1] = 0;
@@ -575,11 +726,56 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
 
 void ui_free(struct Ui *ui)
 {
-    if (ui->term_started) {
-        shell_stop(&ui->sh);
-        vt_free(&ui->vt);
-        ui->term_started = 0;
+    int i;
+
+    for (i = 0; i < ui->tab_count; i++) {
+        if (ui->tabs[i].started) {
+            shell_stop(&ui->tabs[i].sh);
+            vt_free(&ui->tabs[i].vt);
+            ui->tabs[i].started = 0;
+        }
     }
+    ui->tab_count = 0;
+}
+
+static void term_resize_all(struct Ui *ui)
+{
+    int i, active = ui->active_tab;
+
+    for (i = 0; i < ui->tab_count; i++) {
+        ui->active_tab = i;
+        calc_term_geom(ui);
+        term_sync(ui, 0);
+    }
+    ui->active_tab = active;
+    calc_term_geom(ui);
+}
+
+/* Rebuild the desktop layout for a new display/touch area while keeping
+ * every terminal pty and its scrollback alive. */
+void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
+                               const struct UiHwInfo *hw)
+{
+    struct TermTab saved[TERM_MAX_TABS];
+    int count = ui->tab_count, active = ui->active_tab;
+    int persist = ui->persist, lock = ui->lockscreen_enabled;
+    int bar = ui->bar_width, timeout = ui->off_timeout;
+    struct BrightnessInfo bright = ui->sys.bright;
+
+    memcpy(saved, ui->tabs, sizeof(saved));
+    ui_init(ui, w, h, hw);
+    memcpy(ui->tabs, saved, sizeof(ui->tabs));
+    ui->tab_count = count;
+    ui->active_tab = active;
+    ui->persist = persist;
+    ui->lockscreen_enabled = lock;
+    ui->bar_width = bar;
+    ui->off_timeout = timeout;
+    if (bright.available)
+        ui->sys.bright = bright;
+    ui->screen = SCR_HOME;
+    term_resize_all(ui);
+    ui_mark_all(ui);
 }
 
 static void relock_now(struct Ui *ui)
@@ -592,7 +788,7 @@ static void relock_now(struct Ui *ui)
     ui->slider_drag = 0;
     ui->timeout_drag = 0;
     ui->term_scroll_drag = 0;
-    ui->hist_view = 0;
+    ACTIVE_TAB(ui)->hist_view = 0;
 }
 
 /* Lock and turn the backlight fully off right now (power-menu 熄屏 or the
@@ -628,7 +824,8 @@ int ui_tick(struct Ui *ui, time_t now)
     if (idle < 0)
         idle = 0;
 
-    if (!ui->screen_off && !ui->power_menu && ui->off_timeout > 0) {
+    if (!ui->screen_off && !ui->power_menu && !ui->tab_close_confirm &&
+        ui->off_timeout > 0) {
         long long off_ms = (long long)ui->off_timeout * 1000;
         long long pre_ms = off_ms - 10000;
 
@@ -755,11 +952,24 @@ static void draw_flat_slider(struct Gfx *g, int x, int y, int w, int th,
     gfx_round_rect(g, knob_x, y, th, th, rad, handle);
 }
 
+static void bar_geom(const struct Ui *ui, int *bx, int *bw)
+{
+    int pct = ui->bar_width;
+
+    if (pct < 70)
+        pct = 70;
+    if (pct > 100)
+        pct = 100;
+    *bw = ui->w * pct / 100;
+    *bx = (ui->w - *bw) / 2;
+}
+
 static void draw_status(struct Ui *ui, struct Gfx *g)
 {
     int u = ui->u;
     int ts = max_int(1, u);
     int th = 16 * ts, ty = (ui->status_h - th) / 2;
+    int bx, bw;
     uint32_t bg = col(g, 10, 15, 22);
     uint32_t fg = col(g, 220, 228, 236);
     int icon_x, icon_y, text_w, btxt_x;
@@ -768,8 +978,10 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     char btxt[32];
     int level = -1, charging = 0;
 
-    gfx_fill(g, 0, 0, ui->w, ui->status_h, bg);
-    gfx_fill(g, 0, ui->status_h - max_int(1, u / 2), ui->w,
+    bar_geom(ui, &bx, &bw);
+    gfx_fill(g, 0, 0, ui->w, ui->status_h, col(g, 6, 9, 13));
+    gfx_fill(g, bx, 0, bw, ui->status_h, bg);
+    gfx_fill(g, bx, ui->status_h - max_int(1, u / 2), bw,
              max_int(1, u / 2), col(g, 30, 43, 58));
 
     if (ui->sys.bat.present && ui->sys.bat.percent >= 0) {
@@ -784,7 +996,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     } else {
         snprintf(btxt, sizeof(btxt), "AC");
     }
-    icon_x = ui->w - 16 * u - 33 * u;
+    icon_x = bx + bw - 16 * u - 33 * u;
     icon_y = (ui->status_h - 15 * u) / 2;
     text_w = gfx_text_width(btxt, ts);
     btxt_x = icon_x - 8 * u - text_w;
@@ -799,7 +1011,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
      * screen. */
     if (ui->screen == SCR_LOCK)
         return;
-    time_x = 16 * u;
+    time_x = bx + 16 * u;
     time_w = gfx_text_width(ui->clock, ts);
     gfx_text(g, time_x, ty, ui->clock, ts, fg);
 
@@ -816,7 +1028,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
         ip_ts--;
         ip_w = gfx_text_width(ips, ip_ts);
     }
-    if (free_x1 > free_x0) {
+    if (free_x1 > free_x0 && ip_w + 8 * u <= free_x1 - free_x0) {
         gfx_text(g, free_x0 + (free_x1 - free_x0 - ip_w) / 2,
                  (ui->status_h - 16 * ip_ts) / 2, ips, ip_ts,
                  ui->sys.has_ip ? col(g, 95, 210, 150) :
@@ -829,29 +1041,32 @@ static void draw_header(struct Ui *ui, struct Gfx *g, const char *title,
 {
     int u = ui->u, y0 = ui->status_h, h = ui->header_h;
     int fs = max_int(1, u);
+    int bx, bw;
     uint32_t fg = col(g, 225, 233, 241);
     uint32_t accent = col(g, 110, 175, 255);
     const char *back = "< back";
     int tw = gfx_text_width(back, fs);
 
-    gfx_fill(g, 0, y0, ui->w, h, col(g, 16, 23, 32));
-    gfx_fill(g, 0, y0 + h - 1, ui->w, 1, col(g, 34, 47, 62));
+    bar_geom(ui, &bx, &bw);
+    gfx_fill(g, 0, y0, ui->w, h, col(g, 6, 9, 13));
+    gfx_fill(g, bx, y0, bw, h, col(g, 16, 23, 32));
+    gfx_fill(g, bx, y0 + h - 1, bw, 1, col(g, 34, 47, 62));
 
-    ui->back_rect.x = 10 * u;
+    ui->back_rect.x = bx + 10 * u;
     ui->back_rect.y = y0 + 5 * u;
     ui->back_rect.w = tw + 16 * u;
     ui->back_rect.h = h - 10 * u;
     gfx_text(g, ui->back_rect.x + 8 * u, y0 + (h - 16 * fs) / 2, back, fs,
              ui->active_ctl == CTL_BACK ? accent : fg);
 
-    text_center(g, ui->w / 2, y0 + (h - 16 * u) / 2, title, u, fg);
+    text_center(g, bx + bw / 2, y0 + (h - 16 * u) / 2, title, u, fg);
 
     ui->kb_toggle_rect.w = 0;
     ui->kb_toggle_rect.h = 0;
     if (kb_toggle) {
         const char *s = ui->kb_visible ? "hide" : "kb";
         tw = gfx_text_width(s, fs);
-        ui->kb_toggle_rect.x = ui->w - 10 * u - (tw + 16 * u);
+        ui->kb_toggle_rect.x = bx + bw - 10 * u - (tw + 16 * u);
         ui->kb_toggle_rect.y = y0 + 5 * u;
         ui->kb_toggle_rect.w = tw + 16 * u;
         ui->kb_toggle_rect.h = h - 10 * u;
@@ -1032,7 +1247,7 @@ static void render_home(struct Ui *ui, struct Gfx *g)
 
 static int term_sb_thumb_h(const struct Ui *ui)
 {
-    int hist = ui->vt.hist_count, rows = ui->vt.rows;
+    int hist = ACTIVE_TAB(ui)->vt.hist_count, rows = ACTIVE_TAB(ui)->vt.rows;
     int total, th;
 
     if (hist <= 0 || rows <= 0)
@@ -1048,19 +1263,19 @@ static int term_sb_thumb_h(const struct Ui *ui)
 
 static int term_sb_thumb_y(const struct Ui *ui, int th)
 {
-    int hist = ui->vt.hist_count;
+    int hist = ACTIVE_TAB(ui)->vt.hist_count;
     int h = ui->term_sb_h;
 
     if (hist <= 0 || th <= 0)
         return ui->term_sb_y;
-    if (ui->hist_view >= hist)
+    if (ACTIVE_TAB(ui)->hist_view >= hist)
         return ui->term_sb_y;
-    return ui->term_sb_y + (h - th) * (hist - ui->hist_view) / hist;
+    return ui->term_sb_y + (h - th) * (hist - ACTIVE_TAB(ui)->hist_view) / hist;
 }
 
 static void term_sb_scroll_to(struct Ui *ui, int thumb_y)
 {
-    int hist = ui->vt.hist_count;
+    int hist = ACTIVE_TAB(ui)->vt.hist_count;
     int th = term_sb_thumb_h(ui);
     int h = ui->term_sb_h;
     int span, view;
@@ -1077,8 +1292,8 @@ static void term_sb_scroll_to(struct Ui *ui, int thumb_y)
         view = 0;
     if (view > hist)
         view = hist;
-    if (view != ui->hist_view) {
-        ui->hist_view = view;
+    if (view != ACTIVE_TAB(ui)->hist_view) {
+        ACTIVE_TAB(ui)->hist_view = view;
         cursor_reset(ui);
         mark_term_scroll(ui);
     }
@@ -1094,13 +1309,131 @@ static void draw_term_scrollbar(struct Ui *ui, struct Gfx *g)
 
     if (w <= 0 || h <= 0)
         return;
-    if (ui->hist_view <= 0 && !ui->term_sb_drag)
+    if (ACTIVE_TAB(ui)->hist_view <= 0 && !ui->term_sb_drag)
         return;
     rad = w / 2;
     gfx_round_rect(g, x, y, w, h, rad, track);
     th = term_sb_thumb_h(ui);
     if (th > 0)
         gfx_round_rect(g, x, term_sb_thumb_y(ui, th), w, th, rad, thumb);
+}
+
+static void render_tab_bar(struct Ui *ui, struct Gfx *g)
+{
+    int u = ui->u;
+    int y = ui->status_h + ui->header_h;
+    int h = ui->tab_h;
+    int bx, bw;
+    int pad = max_int(4, 2 * u);
+    int add_w = max_int(30, 20 * u);
+    int add_h = min_int(h - 8 * u, add_w);
+    int count = ui->tab_count;
+    int avail = 0;
+    int tab_w = 0, max_tab_w, close_w, tab_fs;
+    int tab_y, tab_h2, x, i;
+    uint32_t base = col(g, 6, 9, 13);
+    uint32_t bar_bg = col(g, 20, 28, 38);
+
+    bar_geom(ui, &bx, &bw);
+    ui->tab_bar_rect.x = bx;
+    ui->tab_bar_rect.y = y;
+    ui->tab_bar_rect.w = bw;
+    ui->tab_bar_rect.h = h;
+    gfx_fill(g, 0, y, ui->w, h, base);
+    gfx_fill(g, bx, y, bw, h, bar_bg);
+    gfx_fill(g, bx, y + h - max_int(1, u / 2), bw, max_int(1, u / 2),
+             col(g, 34, 47, 62));
+    if (count > 0)
+        avail = bw - 2 * pad - add_w - 2 * u;
+    if (avail < count)
+        avail = count;
+    if (count > 0)
+        tab_w = avail / count;
+    max_tab_w = 88 * u;
+    if (tab_w > max_tab_w)
+        tab_w = max_tab_w;
+    close_w = max_int(24, 12 * u);
+    tab_fs = max_int(1, u - 1);
+    while (tab_fs > 1 &&
+           gfx_text_width("term 5", tab_fs) + close_w + 8 * u > tab_w)
+        tab_fs--;
+    tab_y = y + 2 * u;
+    tab_h2 = h - 4 * u;
+
+    x = bx + pad;
+    for (i = 0; i < count; i++) {
+        int active = i == ui->active_tab;
+        int selected = ui->active_ctl == CTL_TAB && ui->active_key == i;
+        int close_sel = ui->active_ctl == CTL_TAB_CLOSE && ui->active_key == i;
+        uint32_t bg = selected ? col(g, 56, 124, 235) :
+                      active ? col(g, 40, 53, 68) : col(g, 27, 36, 47);
+        uint32_t fg = (active || selected) ? col(g, 238, 243, 248) :
+                                            col(g, 160, 174, 189);
+        char label[24];
+
+        ui->tab_rect[i].x = x;
+        ui->tab_rect[i].y = tab_y;
+        ui->tab_rect[i].w = tab_w;
+        ui->tab_rect[i].h = tab_h2;
+        ui->tab_close_rect[i].x = x + tab_w - close_w;
+        ui->tab_close_rect[i].y = tab_y;
+        ui->tab_close_rect[i].w = close_w;
+        ui->tab_close_rect[i].h = tab_h2;
+        gfx_round_rect(g, x + u, tab_y, tab_w - 2 * u, tab_h2,
+                       max_int(4, 5 * u), bg);
+        snprintf(label, sizeof(label), "term %d", i + 1);
+        gfx_text(g, x + 7 * u, tab_y + (tab_h2 - 16 * tab_fs) / 2,
+                 label, tab_fs, fg);
+        text_center(g, ui->tab_close_rect[i].x + close_w / 2,
+                    tab_y + (tab_h2 - 16 * tab_fs) / 2, "x", tab_fs,
+                    close_sel ? col(g, 238, 243, 248) : fg);
+        x += tab_w;
+    }
+    ui->tab_add_rect.x = bx + bw - pad - add_w;
+    ui->tab_add_rect.y = y + (h - add_h) / 2;
+    ui->tab_add_rect.w = add_w;
+    ui->tab_add_rect.h = add_h;
+    {
+        int disabled = count >= TERM_MAX_TABS;
+        int selected = ui->active_ctl == CTL_TAB_ADD;
+        uint32_t bg = disabled ? col(g, 34, 42, 53) :
+                      selected ? col(g, 72, 146, 250) : col(g, 40, 53, 68);
+        int fs = max_int(1, u);
+        gfx_round_rect(g, ui->tab_add_rect.x, ui->tab_add_rect.y, add_w,
+                       add_h, max_int(4, 8 * u), bg);
+        text_center(g, ui->tab_add_rect.x + add_w / 2,
+                    ui->tab_add_rect.y + (add_h - 16 * fs) / 2, "+", fs,
+                    disabled ? col(g, 110, 122, 136) :
+                               col(g, 235, 241, 248));
+    }
+}
+
+static void tab_hit(struct Ui *ui, int x, int y, int *ctl, int *key)
+{
+    int i;
+
+    *ctl = CTL_NONE;
+    *key = -1;
+    if (!rect_contains(&ui->tab_bar_rect, x, y))
+        return;
+    for (i = 0; i < ui->tab_count; i++) {
+        if (rect_contains(&ui->tab_close_rect[i], x, y)) {
+            *ctl = CTL_TAB_CLOSE;
+            *key = i;
+            return;
+        }
+    }
+    if (rect_contains(&ui->tab_add_rect, x, y)) {
+        *ctl = CTL_TAB_ADD;
+        return;
+    }
+    for (i = 0; i < ui->tab_count; i++) {
+        if (rect_contains(&ui->tab_rect[i], x, y)) {
+            *ctl = CTL_TAB;
+            *key = i;
+            return;
+        }
+    }
 }
 
 static void render_term(struct Ui *ui, struct Gfx *g)
@@ -1110,20 +1443,21 @@ static void render_term(struct Ui *ui, struct Gfx *g)
 
     gfx_fill(g, 0, ui->status_h, ui->w, ui->h - ui->status_h,
              col(g, 16, 20, 24));
-    if (!ui->term_started)
+    if (!ACTIVE_TAB(ui)->started)
         term_ensure(ui);
     term_sync(ui, 0);
     if (gfx_intersects(g, 0, ui->status_h, ui->w, ui->header_h)) {
-        if (ui->hist_view > 0)
-            snprintf(title, sizeof(title), "term -%d", ui->hist_view);
+        if (ACTIVE_TAB(ui)->hist_view > 0)
+            snprintf(title, sizeof(title), "term -%d", ACTIVE_TAB(ui)->hist_view);
         else
             snprintf(title, sizeof(title), "term");
         draw_header(ui, g, title, 1);
     }
+    render_tab_bar(ui, g);
     if (gfx_intersects(g, 0, ui->term_text_top, ui->w,
                        ui->term_text_bottom - ui->term_text_top)) {
-        vt_render(&ui->vt, g, ui->term_x, ui->term_y, ui->term_fs,
-                  ui->hist_view, ui->cursor_on);
+        vt_render(&ACTIVE_TAB(ui)->vt, g, ui->term_x, ui->term_y, ui->term_fs,
+                  ACTIVE_TAB(ui)->hist_view, ui->cursor_on);
         draw_term_scrollbar(ui, g);
     }
     if (ui->kb_visible) {
@@ -1271,13 +1605,52 @@ static void render_settings(struct Ui *ui, struct Gfx *g)
                                                col(g, 160, 170, 180));
     }
     y += 20 * u + 24 * u;
+    {
+        int pct = ui->bar_width;
+
+        if (pct < 70)
+            pct = 70;
+        if (pct > 100)
+            pct = 100;
+        gfx_text(g, x0, y, "status width", u, fg);
+        snprintf(val, sizeof(val), "%d%%", pct);
+        gfx_text(g, ui->w - x0 - gfx_text_width(val, u), y, val, u, accent);
+        row_y = y + 24 * u;
+        ui->bar_minus_rect.x = x0;
+        ui->bar_minus_rect.y = row_y;
+        ui->bar_minus_rect.w = th;
+        ui->bar_minus_rect.h = th;
+        ui->bar_plus_rect.x = ui->w - x0 - th;
+        ui->bar_plus_rect.y = row_y;
+        ui->bar_plus_rect.w = th;
+        ui->bar_plus_rect.h = th;
+        draw_button(ui, g, &ui->bar_minus_rect, "-",
+                    ui->active_ctl == CTL_BAR_MINUS);
+        draw_button(ui, g, &ui->bar_plus_rect, "+",
+                    ui->active_ctl == CTL_BAR_PLUS);
+        track_x0 = x0 + th + 12 * u;
+        track_x1 = ui->w - x0 - th - 12 * u;
+        ui->bar_slider_x0 = track_x0;
+        ui->bar_slider_x1 = track_x1;
+        ui->bar_slider_rect.x = track_x0;
+        ui->bar_slider_rect.y = row_y;
+        ui->bar_slider_rect.w = track_x1 - track_x0;
+        ui->bar_slider_rect.h = th;
+        track_w = track_x1 - track_x0;
+        knob_x = track_x0;
+        if (track_w > th)
+            knob_x = track_x0 + (track_w - th) * (pct - 70) / 30;
+        fillw = knob_x + th - track_x0;
+        draw_flat_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
+                         u, col(g, 238, 243, 248));
+        y = row_y + th + 20 * u;
+    }
     gfx_text(g, x0, y, "system", fs, accent);
     y += 20 * fs + 4 * fs;
 
     n = 0;
     snprintf(lines[n++], sizeof(lines[0]), "display  %dx%d %dbpp  %.31s",
              ui->hw.fb_w, ui->hw.fb_h, ui->hw.fb_bpp, ui->hw.fb_id);
-    snprintf(lines[n++], sizeof(lines[0]), "fb       %.63s", ui->hw.fb_path);
     if (ui->hw.touch_present)
         snprintf(lines[n++], sizeof(lines[0]), "touch    %.63s  %.79s",
                  ui->hw.touch_path, ui->hw.touch_name);
@@ -1305,8 +1678,6 @@ static void render_settings(struct Ui *ui, struct Gfx *g)
                  ui->sys.ifname, ui->sys.ip);
     else
         snprintf(lines[n++], sizeof(lines[0]), "network  none");
-    snprintf(lines[n++], sizeof(lines[0]),
-             "tip      swipe terminal up/down = history");
 
     for (i = 0; i < n; i++)
         y = draw_wrapped(g, x0, y, ui->w - 2 * x0, lines[i], fs, dim);
@@ -1404,6 +1775,38 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
     }
 }
 
+static void draw_tab_close_confirm(struct Ui *ui, struct Gfx *g)
+{
+    int u = ui->u, w = ui->w, h = ui->h;
+    int bw = w * 76 / 100;
+    int pad = 16 * u, gap = 10 * u, title_h = 16 * u, btn_h = 24 * u;
+    int box_h = 2 * pad + title_h + gap + btn_h;
+    int x = (w - bw) / 2, y = (h - box_h) / 2, by, btn_w;
+    uint32_t fg = col(g, 235, 242, 248);
+
+    gfx_fill(g, 0, 0, w, h, col(g, 8, 12, 18));
+    ui->tab_confirm_panel.x = x;
+    ui->tab_confirm_panel.y = y;
+    ui->tab_confirm_panel.w = bw;
+    ui->tab_confirm_panel.h = box_h;
+    gfx_round_rect(g, x, y, bw, box_h, 8 * u, col(g, 24, 33, 45));
+    text_center(g, w / 2, y + pad, "close running tab?", u, fg);
+    by = y + pad + title_h + gap;
+    btn_w = (bw - 2 * pad - gap) / 2;
+    ui->tab_confirm_cancel.x = x + pad;
+    ui->tab_confirm_cancel.y = by;
+    ui->tab_confirm_cancel.w = btn_w;
+    ui->tab_confirm_cancel.h = btn_h;
+    ui->tab_confirm_ok.x = x + pad + btn_w + gap;
+    ui->tab_confirm_ok.y = by;
+    ui->tab_confirm_ok.w = btn_w;
+    ui->tab_confirm_ok.h = btn_h;
+    draw_power_button(ui, g, &ui->tab_confirm_cancel, "cancel", 0, 0,
+                      ui->active_ctl == CTL_TAB_CANCEL);
+    draw_power_button(ui, g, &ui->tab_confirm_ok, "close", 0, 1,
+                      ui->active_ctl == CTL_TAB_OK);
+}
+
 void ui_render(struct Ui *ui, struct Gfx *g)
 {
     if (gfx_intersects(g, 0, ui->status_h, ui->w, ui->h - ui->status_h)) {
@@ -1427,6 +1830,8 @@ void ui_render(struct Ui *ui, struct Gfx *g)
         draw_status(ui, g);
     if (ui->power_menu)
         draw_power_menu(ui, g);
+    if (ui->tab_close_confirm)
+        draw_tab_close_confirm(ui, g);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1466,9 +1871,9 @@ static int ctrl_char(char c)
 
 static void send_bytes(struct Ui *ui, const char *s, size_t n)
 {
-    if (!ui->sh.running)
+    if (!ACTIVE_TAB(ui)->sh.running)
         return;
-    shell_write(&ui->sh, s, n);
+    shell_write(&ACTIVE_TAB(ui)->sh, s, n);
 }
 
 static void key_press(struct Ui *ui, int idx)
@@ -1498,9 +1903,9 @@ static void key_press(struct Ui *ui, int idx)
         break;
     }
 
-    ui->hist_view = 0;
+    ACTIVE_TAB(ui)->hist_view = 0;
     cursor_reset(ui);
-    if (!ui->sh.running) {
+    if (!ACTIVE_TAB(ui)->sh.running) {
         if (d->code == K_ENTER)
             term_restart(ui);
         ui->shift = 0;
@@ -1636,6 +2041,33 @@ static void set_brightness_from_x(struct Ui *ui, int x)
     set_brightness_raw(ui, raw);
 }
 
+static void set_bar_width(struct Ui *ui, int percent)
+{
+    if (percent < 70)
+        percent = 70;
+    if (percent > 100)
+        percent = 100;
+    if (percent == ui->bar_width)
+        return;
+    ui->bar_width = percent;
+    mark_top_bars(ui);
+    if (ui->screen == SCR_SETTINGS)
+        mark_bar_width_row(ui);
+}
+
+static void set_bar_width_from_x(struct Ui *ui, int x)
+{
+    int span = ui->bar_slider_x1 - ui->bar_slider_x0;
+
+    if (span <= 0)
+        return;
+    if (x < ui->bar_slider_x0)
+        x = ui->bar_slider_x0;
+    if (x > ui->bar_slider_x1)
+        x = ui->bar_slider_x1;
+    set_bar_width(ui, 70 + (x - ui->bar_slider_x0) * 30 / span);
+}
+
 static int timeout_index(int sec)
 {
     int i;
@@ -1678,11 +2110,11 @@ static void open_term(struct Ui *ui)
     ui->kb_visible = 1;
     ui->kb_page = 0;
     ui->shift = ui->ctrl = ui->alt = 0;
-    ui->hist_view = 0;
+    ACTIVE_TAB(ui)->hist_view = 0;
     ui->term_scroll_drag = 0;
     ui->active_ctl = CTL_NONE;
     ui->active_key = -1;
-    if (!ui->term_started)
+    if (!ACTIVE_TAB(ui)->started)
         term_ensure(ui);
     else
         term_sync(ui, 1);
@@ -1765,6 +2197,57 @@ static void power_menu_commit(struct Ui *ui)
     ui->active_key = -1;
 }
 
+static void tab_confirm_select(struct Ui *ui, int x, int y)
+{
+    int ctl = CTL_TAB_CANCEL;
+
+    if (rect_contains(&ui->tab_confirm_panel, x, y)) {
+        ctl = CTL_NONE;
+        if (rect_contains(&ui->tab_confirm_cancel, x, y))
+            ctl = CTL_TAB_CANCEL;
+        else if (rect_contains(&ui->tab_confirm_ok, x, y))
+            ctl = CTL_TAB_OK;
+    }
+    if (ctl != ui->active_ctl) {
+        ui->active_ctl = ctl;
+        ui->active_key = -1;
+        ui_mark_all(ui);
+    }
+}
+
+static void tab_confirm_commit(struct Ui *ui)
+{
+    int ctl = ui->active_ctl;
+    int idx = ui->tab_close_index;
+
+    ui->active_ctl = CTL_NONE;
+    ui->active_key = -1;
+    if (ctl == CTL_TAB_OK) {
+        ui->tab_close_confirm = 0;
+        ui->tab_close_index = -1;
+        term_close_tab(ui, idx);
+    } else if (ctl == CTL_TAB_CANCEL) {
+        ui->tab_close_confirm = 0;
+        ui->tab_close_index = -1;
+        ui_mark_all(ui);
+    }
+}
+
+static void tab_close_request(struct Ui *ui, int idx)
+{
+    if (idx < 0 || idx >= ui->tab_count)
+        return;
+    if (term_tab_busy(ui, idx)) {
+        ui->tab_close_confirm = 1;
+        ui->tab_close_index = idx;
+        ui->active_ctl = CTL_NONE;
+        ui->active_key = -1;
+        ui_mark_all(ui);
+        return;
+    }
+    term_close_tab(ui, idx);
+}
+
 static int icon_index_at(struct Ui *ui, int x, int y)
 {
     int i;
@@ -1825,6 +2308,10 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         power_menu_select(ui, x, y);
         return;
     }
+    if (ui->tab_close_confirm) {
+        tab_confirm_select(ui, x, y);
+        return;
+    }
     if (rect_contains(&ui->batt_rect, x, y)) {
         ui->active_ctl = CTL_BATTERY;
         return;
@@ -1869,6 +2356,17 @@ void ui_touch_down(struct Ui *ui, int x, int y)
             ui_mark_all(ui);
             return;
         }
+        if (y >= ui->status_h + ui->header_h &&
+            y < ui->status_h + ui->header_h + ui->tab_h) {
+            int ctl, key;
+            tab_hit(ui, x, y, &ctl, &key);
+            if (ctl != CTL_NONE) {
+                ui->active_ctl = ctl;
+                ui->active_key = key;
+                ui_mark_all(ui);
+            }
+            return;
+        }
         if (ui->kb_visible) {
             int i;
             for (i = 0; i < ui->key_count; i++) {
@@ -1881,7 +2379,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
             }
         }
         /* Scrollbar only exists after the user has scrolled up. */
-        if (ui->hist_view > 0 && ui->term_sb_w > 0 && ui->term_sb_h > 0 &&
+        if (ACTIVE_TAB(ui)->hist_view > 0 && ui->term_sb_w > 0 && ui->term_sb_h > 0 &&
             x >= ui->term_sb_x - 2 * ui->u &&
             x <= ui->term_sb_x + ui->term_sb_w + 2 * ui->u &&
             y >= ui->term_sb_y && y < ui->term_sb_y + ui->term_sb_h) {
@@ -1939,6 +2437,22 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         ui->active_ctl = CTL_LOCKSWITCH;
         return;
     }
+    if (rect_contains(&ui->bar_minus_rect, x, y)) {
+        ui->active_ctl = CTL_BAR_MINUS;
+        mark_bar_width_row(ui);
+        return;
+    }
+    if (rect_contains(&ui->bar_plus_rect, x, y)) {
+        ui->active_ctl = CTL_BAR_PLUS;
+        mark_bar_width_row(ui);
+        return;
+    }
+    if (rect_contains(&ui->bar_slider_rect, x, y)) {
+        ui->active_ctl = CTL_BAR_SLIDER;
+        set_bar_width_from_x(ui, x);
+        mark_bar_width_row(ui);
+        return;
+    }
 }
 
 void ui_touch_move(struct Ui *ui, int x, int y)
@@ -1953,6 +2467,10 @@ void ui_touch_move(struct Ui *ui, int x, int y)
     }
     if (ui->power_menu) {
         power_menu_select(ui, x, y);
+        return;
+    }
+    if (ui->tab_close_confirm) {
+        tab_confirm_select(ui, x, y);
         return;
     }
     switch (ui->active_ctl) {
@@ -1992,24 +2510,24 @@ void ui_touch_move(struct Ui *ui, int x, int y)
     case CTL_SCROLL: {
         int line = 16 * ui->term_fs;
         int delta = y - ui->term_last_y;
-        int old_view = ui->hist_view;
+        int old_view = ACTIVE_TAB(ui)->hist_view;
 
         ui->term_last_y = y;
         ui->term_scroll_accum += delta;
         while (ui->term_scroll_accum >= line &&
-               ui->hist_view < ui->vt.hist_count) {
-            ui->hist_view++;
+               ACTIVE_TAB(ui)->hist_view < ACTIVE_TAB(ui)->vt.hist_count) {
+            ACTIVE_TAB(ui)->hist_view++;
             ui->term_scroll_accum -= line;
         }
-        while (ui->term_scroll_accum <= -line && ui->hist_view > 0) {
-            ui->hist_view--;
+        while (ui->term_scroll_accum <= -line && ACTIVE_TAB(ui)->hist_view > 0) {
+            ACTIVE_TAB(ui)->hist_view--;
             ui->term_scroll_accum += line;
         }
         if (ui->term_scroll_accum > line)
             ui->term_scroll_accum = line;
         if (ui->term_scroll_accum < -line)
             ui->term_scroll_accum = -line;
-        if (ui->hist_view != old_view) {
+        if (ACTIVE_TAB(ui)->hist_view != old_view) {
             cursor_reset(ui);
             mark_term_scroll(ui);
         }
@@ -2072,6 +2590,35 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         if (!rect_contains(&ui->lock_switch_rect, x, y))
             ui->active_ctl = CTL_NONE;
         return;
+    case CTL_BAR_SLIDER:
+        if (ui->screen == SCR_SETTINGS)
+            set_bar_width_from_x(ui, x);
+        return;
+    case CTL_BAR_MINUS:
+    case CTL_BAR_PLUS: {
+        int ctl = CTL_NONE;
+        if (rect_contains(&ui->bar_minus_rect, x, y))
+            ctl = CTL_BAR_MINUS;
+        else if (rect_contains(&ui->bar_plus_rect, x, y))
+            ctl = CTL_BAR_PLUS;
+        if (ctl != ui->active_ctl) {
+            ui->active_ctl = ctl;
+            mark_bar_width_row(ui);
+        }
+        return;
+    }
+    case CTL_TAB:
+    case CTL_TAB_CLOSE:
+    case CTL_TAB_ADD: {
+        int ctl, key;
+        tab_hit(ui, x, y, &ctl, &key);
+        if (ctl != ui->active_ctl || key != ui->active_key) {
+            ui->active_ctl = ctl;
+            ui->active_key = key;
+            ui_mark_all(ui);
+        }
+        return;
+    }
     default:
         return;
     }
@@ -2094,6 +2641,10 @@ void ui_touch_up(struct Ui *ui, int x, int y)
     }
     if (ui->power_menu) {
         power_menu_commit(ui);
+        return;
+    }
+    if (ui->tab_close_confirm) {
+        tab_confirm_commit(ui);
         return;
     }
     switch (ctl) {
@@ -2175,11 +2726,46 @@ void ui_touch_up(struct Ui *ui, int x, int y)
         ui->power_menu = 1;
         ui_mark_all(ui);
         break;
+    case CTL_BAR_MINUS:
+        if (ui->screen == SCR_SETTINGS) {
+            set_bar_width(ui, ui->bar_width - 1);
+            if (ui->persist)
+                config_update_bar_width(ui->bar_width);
+            mark_bar_width_row(ui);
+        }
+        break;
+    case CTL_BAR_PLUS:
+        if (ui->screen == SCR_SETTINGS) {
+            set_bar_width(ui, ui->bar_width + 1);
+            if (ui->persist)
+                config_update_bar_width(ui->bar_width);
+            mark_bar_width_row(ui);
+        }
+        break;
+    case CTL_BAR_SLIDER:
+        if (ui->screen == SCR_SETTINGS) {
+            if (ui->persist)
+                config_update_bar_width(ui->bar_width);
+            mark_bar_width_row(ui);
+        }
+        break;
     case CTL_SCROLL:
         break;
     case CTL_SCROLLBAR:
         ui->term_sb_drag = 0;
         mark_term_scroll(ui);
+        break;
+    case CTL_TAB:
+        if (key >= 0)
+            term_activate_tab(ui, key);
+        break;
+    case CTL_TAB_CLOSE:
+        if (key >= 0)
+            tab_close_request(ui, key);
+        break;
+    case CTL_TAB_ADD:
+        if (ui->tab_count < TERM_MAX_TABS)
+            term_add_tab(ui);
         break;
     default:
         break;

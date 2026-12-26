@@ -9,6 +9,8 @@
 #include "sysinfo.h"
 #include "vt.h"
 
+#define TERM_MAX_TABS 5
+
 enum UiScreen {
     SCR_HOME = 0,
     SCR_TERM,
@@ -44,7 +46,15 @@ enum UiControl {
     CTL_PWR_BTN,
     CTL_PWR_CANCEL,
     CTL_PWR_OK,
-    CTL_PWR_OUTSIDE
+    CTL_PWR_OUTSIDE,
+    CTL_BAR_MINUS,
+    CTL_BAR_PLUS,
+    CTL_BAR_SLIDER,
+    CTL_TAB,
+    CTL_TAB_CLOSE,
+    CTL_TAB_ADD,
+    CTL_TAB_CANCEL,
+    CTL_TAB_OK
 };
 
 struct KeyDef {
@@ -56,6 +66,16 @@ struct KeyDef {
 struct KeyRect {
     struct Rect r;
     const struct KeyDef *def;
+};
+
+struct TermTab {
+    struct Vt vt;
+    struct Shell sh;
+    int started;
+    int exit_shown;
+    int error_shown;
+    char error[160];
+    int hist_view;
 };
 
 struct Ui {
@@ -79,7 +99,6 @@ struct Ui {
     int term_sb_grab;
     int term_last_y;
     int term_scroll_accum;
-    int hist_view;
     int lock_drag;
     int lock_grab_dx;        /* finger offset from the knob centre */
     int lock_progress;       /* 0..100, slide-right unlock progress */
@@ -97,12 +116,22 @@ struct Ui {
     long long cursor_epoch_ms;
 
     /* layout cache, filled by ui_render() and read by touch handlers */
-    int status_h, header_h, key_h;
+    int status_h, header_h, tab_h, key_h;
+    int bar_width;           /* percent of UI width, 70..100 */
+    struct Rect tab_bar_rect;
+    struct Rect tab_rect[TERM_MAX_TABS];
+    struct Rect tab_close_rect[TERM_MAX_TABS];
+    struct Rect tab_add_rect;
+    struct Rect tab_confirm_panel, tab_confirm_cancel, tab_confirm_ok;
+    int tab_close_confirm;
+    int tab_close_index;
     struct Rect icon_rect[3];
     struct Rect back_rect, kb_toggle_rect;
     struct KeyRect key_rects[80];
     int key_count;
     struct Rect br_minus_rect, br_plus_rect, slider_rect;
+    struct Rect bar_minus_rect, bar_plus_rect, bar_slider_rect;
+    int bar_slider_x0, bar_slider_x1;
     struct Rect timeout_rect;
     struct Rect batt_rect;
     struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
@@ -113,13 +142,10 @@ struct Ui {
     int term_x, term_y, term_fs, term_cols, term_rows;
     int term_sb_x, term_sb_y, term_sb_w, term_sb_h;
 
-    /* terminal */
-    struct Vt vt;
-    struct Shell sh;
-    int term_started;
-    int term_exit_shown;
-    int term_error_shown;
-    char term_error[160];
+    /* terminal tabs */
+    struct TermTab tabs[TERM_MAX_TABS];
+    int tab_count;
+    int active_tab;
 
     struct SysInfo sys;
     struct UiHwInfo hw;
@@ -135,6 +161,8 @@ struct Ui {
 
 void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw);
 void ui_free(struct Ui *ui);
+void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
+                               const struct UiHwInfo *hw);
 void ui_touch_down(struct Ui *ui, int x, int y);
 void ui_touch_move(struct Ui *ui, int x, int y);
 void ui_touch_up(struct Ui *ui, int x, int y);
@@ -153,5 +181,7 @@ int ui_cursor_blink_active(const struct Ui *ui);
 /* pty event-loop hooks */
 int ui_term_fd(const struct Ui *ui);
 int ui_term_pump(struct Ui *ui);
+int ui_term_fd_at(const struct Ui *ui, int idx);
+int ui_term_pump_at(struct Ui *ui, int idx);
 
 #endif

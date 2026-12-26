@@ -16,6 +16,8 @@ void shell_resize(struct Shell *sh, int cols, int rows);
 int shell_write(struct Shell *sh, const void *buf, size_t len);
 /* >0: bytes, 0: would block, -1: EOF/error and the child is gone */
 int shell_read(struct Shell *sh, void *buf, size_t len);
+/* 1 when the pty has a foreground job or the shell has a child process. */
+int shell_busy(const struct Shell *sh);
 void shell_stop(struct Shell *sh);
 
 #endif

@@ -1,6 +1,8 @@
 #define _GNU_SOURCE
 #include "pty.h"
 
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -129,6 +131,11 @@ int shell_start(struct Shell *sh, int cols, int rows, char *err, size_t errlen)
         setenv("LANG", "C", 1);
         setenv("LC_ALL", "C", 1);
 
+        /* A terminal always starts in the user's home directory rather than
+         * inheriting wherever fbdesk happened to be launched from. */
+        if (chdir(home) != 0)
+            dprintf(2, "fbdesk: cd %s: %s\n", home, strerror(errno));
+
         base = strrchr(path, '/');
         base = base ? base + 1 : path;
         execl(path, base, (char *)NULL);
@@ -204,6 +211,56 @@ int shell_read(struct Shell *sh, void *buf, size_t len)
     sh->running = 0;
     waitpid(sh->pid, NULL, WNOHANG);
     return -1;
+}
+
+static int shell_has_child(pid_t pid)
+{
+    DIR *d = opendir("/proc");
+    struct dirent *de;
+    int found = 0;
+
+    if (!d)
+        return 0;
+    while ((de = readdir(d)) != NULL) {
+        char path[320], buf[512];
+        int fd;
+        ssize_t n;
+        char *rp;
+        int ppid;
+
+        if (!isdigit((unsigned char)de->d_name[0]))
+            continue;
+        snprintf(path, sizeof(path), "/proc/%s/stat", de->d_name);
+        fd = open(path, O_RDONLY);
+        if (fd < 0)
+            continue;
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        buf[n] = 0;
+        rp = strrchr(buf, ')');
+        if (!rp)
+            continue;
+        if (sscanf(rp + 1, " %*c %d", &ppid) == 1 && ppid == pid) {
+            found = 1;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
+int shell_busy(const struct Shell *sh)
+{
+    pid_t fg;
+
+    if (!sh->running || sh->fd < 0)
+        return 0;
+    fg = tcgetpgrp(sh->fd);
+    if (fg > 0 && fg != sh->pid)
+        return 1;
+    return shell_has_child(sh->pid);
 }
 
 void shell_stop(struct Shell *sh)
