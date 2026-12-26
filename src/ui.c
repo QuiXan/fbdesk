@@ -1113,7 +1113,7 @@ static void draw_keyboard(struct Ui *ui, struct Gfx *g)
         struct KeyRect *kr = &ui->key_rects[i];
         const struct KeyDef *d = kr->def;
         int is_special = d->code != K_CHAR || strlen(d->label) > 1;
-        int lit = (i == ui->active_key) ||
+        int lit = (ui->active_ctl == CTL_KEY && i == ui->active_key) ||
                   (d->code == K_SHIFT && ui->shift) ||
                   (d->code == K_CTRL && ui->ctrl) ||
                   (d->code == K_ALT && ui->alt);
@@ -1301,13 +1301,18 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
     int y = ui->status_h + ui->header_h;
     int h = ui->tab_h;
     int pad = max_int(4, 2 * u);
-    int add_h = max_int(20, h - 10 * u);
-    int add_w = add_h;
+    int add_h, add_w;
     int count = ui->tab_count;
     int avail = 0;
-    int tab_w = 0, max_tab_w, close_w, tab_fs;
+    int tab_w = 0, close_w, tab_fs, desired;
+    int leftpad = 7 * u, gap = max_int(1, u), rightpad = 2 * u;
     int tab_y, tab_h2, x, i;
     uint32_t bar_bg = col(g, 20, 28, 38);
+
+    tab_y = y + 2 * u;
+    tab_h2 = h - 4 * u;
+    add_h = tab_h2;
+    add_w = add_h;
 
     ui->tab_bar_rect.x = 0;
     ui->tab_bar_rect.y = y;
@@ -1320,19 +1325,20 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
         avail = ui->w - 2 * pad - add_w - 2 * u;
     if (avail < count)
         avail = count;
-    if (count > 0)
-        tab_w = avail / count;
-    max_tab_w = 88 * u;
-    if (tab_w > max_tab_w)
-        tab_w = max_tab_w;
-    close_w = max_int(32, 18 * u);
+    close_w = max_int(32, 16 * u);
     tab_fs = max_int(1, u - 1);
-    while (tab_fs > 1 &&
-           8 * u + gfx_text_width("term 5", tab_fs) + 2 * u +
-           close_w + 2 * u > tab_w)
+    desired = leftpad + gfx_text_width("term 5", tab_fs) + gap +
+              close_w + rightpad;
+    while (tab_fs > 1 && count * desired > avail) {
         tab_fs--;
-    tab_y = y + 2 * u;
-    tab_h2 = h - 4 * u;
+        desired = leftpad + gfx_text_width("term 5", tab_fs) + gap +
+                  close_w + rightpad;
+    }
+    if (count > 0) {
+        tab_w = count * desired <= avail ? desired : avail / count;
+        if (tab_w < 1)
+            tab_w = 1;
+    }
 
     x = pad;
     for (i = 0; i < count; i++) {
@@ -1344,9 +1350,8 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
         uint32_t fg = (active || selected) ? col(g, 238, 243, 248) :
                                             col(g, 160, 174, 189);
         char label[24];
-        int label_x = x + 8 * u;
-        int label_w = gfx_text_width("term 5", tab_fs);
-        int close_x = label_x + label_w + 2 * u;
+        int label_x = x + leftpad;
+        int close_x = x + tab_w - rightpad - close_w;
 
         ui->tab_rect[i].x = x;
         ui->tab_rect[i].y = tab_y;
@@ -1372,7 +1377,7 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
         x += tab_w;
     }
     ui->tab_add_rect.x = ui->w - pad - add_w;
-    ui->tab_add_rect.y = y + (h - add_h) / 2;
+    ui->tab_add_rect.y = tab_y;
     ui->tab_add_rect.w = add_w;
     ui->tab_add_rect.h = add_h;
     {
@@ -1383,8 +1388,8 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
         int fs = add_h / 16;
         if (fs < 1)
             fs = 1;
-        if (fs > u + 1)
-            fs = u + 1;
+        if (fs > u + 2)
+            fs = u + 2;
         gfx_round_rect(g, ui->tab_add_rect.x, ui->tab_add_rect.y, add_w,
                        add_h, max_int(4, 8 * u), bg);
         text_center(g, ui->tab_add_rect.x + add_w / 2,
