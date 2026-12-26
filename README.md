@@ -1,7 +1,7 @@
 # fbdesk
 
 > 本项目由 **DeepSeek（AI 编程助手）** 创建，代码、测试、文档和截图均由 AI 生成。
-> GitHub 仓库：<https://github.com/QuiXan/fddesk>
+> GitHub 仓库：<https://github.com/QuiXan/fbdesk>
 
 一个直接写 Linux framebuffer 的极简“桌面”，面向手机、开发板和仅剩
 fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或图标
@@ -9,6 +9,29 @@ fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或�
 
 目标场景是 Android 厂商内核（已针对 Kirin 710 的 `huawei,ts_kit` 和
 小米 hermes 的 `mtk-tpd` 行为实现）以及仍提供 `/dev/fb0` 的主线内核。
+
+## 构建
+
+需要 `aarch64-linux-gnu-gcc`。默认构建 glibc 静态版：
+
+```sh
+make                 # ./fbdesk，约 905 KiB
+make musl            # ./fbdesk，约 194 KiB（更小，推荐）
+make sim             # x86 模拟器 ./sim（需要 host cc）
+make test            # 触摸映射/protocol A/B + 终端解析器单元测试
+./fbdesk --scan-input   # 在目标机上列出所有 input event 节点（诊断）
+```
+
+仓库里预编译的 `fbdesk` 是 `make musl` 生成的版本。`make musl` 会把
+Debian 的 arm64 `musl`/`musl-dev` 两个 `.deb` 下载到 `.musl-cache` 并解压到
+`.musl-sysroot`，不需要 root，也不会安装到系统。默认镜像源是
+`mirrors.sustech.edu.cn`，可用环境变量覆盖：
+
+```sh
+DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
+```
+
+## 效果图
 
 ![lock](docs/screenshots/lock.png)
 ![home](docs/screenshots/home.png)
@@ -171,27 +194,6 @@ fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或�
   `--no-wake-lock` 可关闭。
 - 静态链接、无运行时依赖。使用 musl 的 arm64 版本约 194 KiB；glibc
   静态版本约 905 KiB。
-
-## 构建
-
-需要 `aarch64-linux-gnu-gcc`。默认构建 glibc 静态版：
-
-```sh
-make                 # ./fbdesk，约 905 KiB
-make musl            # ./fbdesk，约 194 KiB（更小，推荐）
-make sim             # x86 模拟器 ./sim（需要 host cc）
-make test            # 触摸映射/protocol A/B + 终端解析器单元测试
-./fbdesk --scan-input   # 在目标机上列出所有 input event 节点（诊断）
-```
-
-仓库里预编译的 `fbdesk` 是 `make musl` 生成的版本。`make musl` 会把
-Debian 的 arm64 `musl`/`musl-dev` 两个 `.deb` 下载到 `.musl-cache` 并解压到
-`.musl-sysroot`，不需要 root，也不会安装到系统。默认镜像源是
-`mirrors.sustech.edu.cn`，可用环境变量覆盖：
-
-```sh
-DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
-```
 
 ## 运行
 
@@ -444,7 +446,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
 src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、可用区域
 src/calib.c      整屏“十”字触摸校准界面
-src/config.c     配置文件读写（touch_area / brightness / off_timeout）
+src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen）
 src/gfx.c        矩形/圆角/8x16 位图文字绘制（支持 clip 和原点偏移）
 src/font8x16.h   8x16 VGA 位图字体（来源见文件头）
 src/input.c      evdev 触摸屏扫描、protocol A/B 解析、坐标自动映射
