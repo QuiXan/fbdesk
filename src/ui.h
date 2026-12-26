@@ -1,0 +1,157 @@
+#ifndef FBDESK_UI_H
+#define FBDESK_UI_H
+
+#include <stddef.h>
+#include <time.h>
+
+#include "gfx.h"
+#include "pty.h"
+#include "sysinfo.h"
+#include "vt.h"
+
+enum UiScreen {
+    SCR_HOME = 0,
+    SCR_TERM,
+    SCR_SETTINGS,
+    SCR_LOCK
+};
+
+struct UiHwInfo {
+    int fb_w, fb_h, fb_bpp;
+    char fb_path[64];
+    char fb_id[32];
+    int touch_present;
+    char touch_path[64];
+    char touch_name[80];
+    char touch_summary[128];
+};
+
+enum UiControl {
+    CTL_NONE = 0,
+    CTL_BACK,
+    CTL_KBTOGGLE,
+    CTL_KEY,
+    CTL_ICON,
+    CTL_BATTERY,
+    CTL_BR_MINUS,
+    CTL_BR_PLUS,
+    CTL_SLIDER,
+    CTL_TIMEOUT,
+    CTL_LOCKSWITCH,
+    CTL_SCROLL,
+    CTL_SCROLLBAR,
+    CTL_LOCK,
+    CTL_PWR_BTN,
+    CTL_PWR_CANCEL,
+    CTL_PWR_OK,
+    CTL_PWR_OUTSIDE
+};
+
+struct KeyDef {
+    const char *label;
+    unsigned char code;
+    unsigned char weight;    /* tenths, 10 = one ordinary key */
+};
+
+struct KeyRect {
+    struct Rect r;
+    const struct KeyDef *def;
+};
+
+struct Ui {
+    int w, h, u;
+
+    int screen;
+    int calib_requested;     /* main should exec the calibration mode */
+    int persist;             /* save brightness/timeout changes to config */
+    int power_menu;          /* 0 none, 1 power menu, 2/3 confirm reboot/off */
+    int power_action;        /* 1 reboot, 2 power off; main executes it */
+    int lockscreen_enabled;  /* 0 = skip lock screen on startup and idle */
+    int kb_visible;
+    int kb_page;             /* 0 = letters, 1 = symbols */
+    int shift, ctrl, alt;
+    int active_ctl;
+    int active_key;          /* index into key_rects */
+    int slider_drag;
+    int timeout_drag;
+    int term_scroll_drag;
+    int term_sb_drag;
+    int term_sb_grab;
+    int term_last_y;
+    int term_scroll_accum;
+    int hist_view;
+    int lock_drag;
+    int lock_grab_dx;        /* finger offset from the knob centre */
+    int lock_progress;       /* 0..100, slide-right unlock progress */
+    int lock_track_x, lock_track_y, lock_track_w, lock_track_h;
+    int screen_off;          /* idle timeout turned the backlight off */
+    int off_timeout;         /* seconds; 0 = never */
+    int dimmed;              /* pre-off dim + lock screen active */
+    int wake_tap_armed;      /* first of the two tap-to-wake touches ended */
+    int wake_touch_active;   /* a touch started while the screen was off */
+    int wake_start_x, wake_start_y;
+    long long wake_tap_ms;
+    int saved_brightness;    /* brightness to restore on touch wake */
+    long long last_activity_ms;
+    int cursor_on;           /* terminal cursor blink state */
+    long long cursor_epoch_ms;
+
+    /* layout cache, filled by ui_render() and read by touch handlers */
+    int status_h, header_h, key_h;
+    struct Rect icon_rect[3];
+    struct Rect back_rect, kb_toggle_rect;
+    struct KeyRect key_rects[80];
+    int key_count;
+    struct Rect br_minus_rect, br_plus_rect, slider_rect;
+    struct Rect timeout_rect;
+    struct Rect batt_rect;
+    struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
+    struct Rect lock_switch_rect;
+    int slider_x0, slider_x1;
+    int timeout_x0, timeout_x1, timeout_y, timeout_h;
+    int term_text_top, term_text_bottom;
+    int term_x, term_y, term_fs, term_cols, term_rows;
+    int term_sb_x, term_sb_y, term_sb_w, term_sb_h;
+
+    /* terminal */
+    struct Vt vt;
+    struct Shell sh;
+    int term_started;
+    int term_exit_shown;
+    int term_error_shown;
+    char term_error[160];
+
+    struct SysInfo sys;
+    struct UiHwInfo hw;
+    char clock[12];
+    char date[32];
+    time_t last_net_check;
+    time_t last_bat_check;
+
+    /* Dirty rectangle: only this area has to be redrawn/copied. */
+    struct Rect dirty;
+    int dirty_valid;
+};
+
+void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw);
+void ui_free(struct Ui *ui);
+void ui_touch_down(struct Ui *ui, int x, int y);
+void ui_touch_move(struct Ui *ui, int x, int y);
+void ui_touch_up(struct Ui *ui, int x, int y);
+/* updates clock/network/battery state; returns 1 if the picture changed */
+int ui_tick(struct Ui *ui, time_t now);
+void ui_render(struct Ui *ui, struct Gfx *g);
+/* Dirty-rectangle protocol: after events call ui_get_dirty(); set the Gfx
+ * clip to that rectangle, call ui_render() and fbdev_present_rect(), then
+ * ui_clear_dirty(). */
+void ui_mark_dirty(struct Ui *ui, int x, int y, int w, int h);
+void ui_mark_all(struct Ui *ui);
+int ui_get_dirty(const struct Ui *ui, struct Rect *out);
+void ui_clear_dirty(struct Ui *ui);
+/* 1 while the terminal cursor should blink (so poll() can wake in time) */
+int ui_cursor_blink_active(const struct Ui *ui);
+/* pty event-loop hooks */
+int ui_term_fd(const struct Ui *ui);
+int ui_term_pump(struct Ui *ui);
+
+#endif

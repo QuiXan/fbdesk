@@ -1,0 +1,16 @@
+# local build artifacts / test binaries
+/sim
+/tests/test_input
+/tests/test_vt
+/tests/test_calib
+
+# musl toolchain caches and object files
+/.musl-obj/
+/.musl-cache/
+/.musl-sysroot/
+
+# scratch output
+*.ppm
+*.o
+
+# The ready-to-run static binary (fbdesk) is intentionally tracked.

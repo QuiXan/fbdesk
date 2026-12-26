@@ -1,0 +1,484 @@
+#define _GNU_SOURCE
+#include "calib.h"
+#include "fbdev.h"
+#include "input.h"
+#include "sysinfo.h"
+#include "ui.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <getopt.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/reboot.h>
+#include <time.h>
+#include <unistd.h>
+
+#define FBDESK_VERSION "0.18"
+
+static volatile sig_atomic_t g_stop;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    g_stop = 1;
+}
+
+static long long mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static int write_file(const char *path, const char *s)
+{
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
+    ssize_t n;
+    if (fd < 0)
+        return -1;
+    n = write(fd, s, strlen(s));
+    close(fd);
+    return n == (ssize_t)strlen(s) ? 0 : -1;
+}
+
+/* Re-exec ourselves, stripping mode flags that must not leak between the
+ * desktop and calibration runs. */
+static void exec_self(char **argv, int with_calibrate, int with_no_lock)
+{
+    int argc = 0, i, n = 0;
+    char **na;
+
+    while (argv[argc])
+        argc++;
+    na = calloc((size_t)argc + 4, sizeof(char *));
+    if (!na)
+        _exit(127);
+    na[n++] = argv[0];
+    for (i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--calibrate") == 0 ||
+            strcmp(argv[i], "--reset-touch-area") == 0 ||
+            strcmp(argv[i], "--no-lock") == 0)
+            continue;
+        na[n++] = argv[i];
+    }
+    if (with_calibrate)
+        na[n++] = "--calibrate";
+    if (with_no_lock)
+        na[n++] = "--no-lock";
+    na[n] = NULL;
+    /* Exec the real file name when possible so the process still shows up
+     * as "fbdesk" (killall fbdesk) instead of the basename "exe". */
+    {
+        char exe[512];
+        ssize_t len = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+        if (len > 0) {
+            const char *deleted = " (deleted)";
+            size_t dl = strlen(deleted);
+            exe[len] = 0;
+            if ((size_t)len > dl &&
+                strcmp(exe + len - dl, deleted) == 0)
+                exe[len - dl] = 0;
+            execv(exe, na);
+        }
+    }
+    execv("/proc/self/exe", na);
+    fprintf(stderr, "fbdesk: exec /proc/self/exe: %s\n", strerror(errno));
+    _exit(127);
+}
+
+static void do_power_action(int action)
+{
+    sync();
+    if (action == 1) {
+        if (reboot(RB_AUTOBOOT) == 0)
+            return;
+    } else {
+        if (reboot(RB_POWER_OFF) == 0)
+            return;
+    }
+    if (action == 1) {
+        execl("/system/bin/reboot", "reboot", (char *)NULL);
+        execl("/sbin/reboot", "reboot", (char *)NULL);
+        execl("/bin/reboot", "reboot", (char *)NULL);
+    } else {
+        execl("/system/bin/reboot", "reboot", "-p", (char *)NULL);
+        execl("/sbin/reboot", "reboot", "-p", (char *)NULL);
+        execl("/bin/reboot", "reboot", "-p", (char *)NULL);
+        execl("/sbin/poweroff", "poweroff", (char *)NULL);
+        execl("/bin/poweroff", "poweroff", (char *)NULL);
+    }
+    fprintf(stderr, "fbdesk: power action failed: %s\n", strerror(errno));
+}
+
+static void usage(FILE *f)
+{
+    fprintf(f,
+"fbdesk " FBDESK_VERSION " - a small framebuffer desktop for Linux/Android\n"
+"\n"
+"Usage: fbdesk [options]\n"
+"\n"
+"  --fb PATH          framebuffer device (default: auto /dev/fb0, /dev/graphics/fb0)\n"
+"  --touch PATH       evdev node (default: auto-scan /dev/input/event*)\n"
+"  --swap             force X/Y swap for touch coordinates\n"
+"  --no-swap          disable the automatic X/Y swap\n"
+"  --flip-x           mirror touch X\n"
+"  --flip-y           mirror touch Y\n"
+"  --grab             EVIOCGRAB the touchscreen (exclusive access)\n"
+"  --no-touch         start without touch input (display test only)\n"
+"  --brightness N     set initial backlight brightness, 1..100\n"
+"  --scan-input       dump every /dev/input/event* node and exit\n"
+"  --debug-touch      log each mapped touch event and screen change to stderr\n"
+"  --no-lock          skip the startup lock screen (start at the home screen)\n"
+"  --calibrate        run the full-screen '+' touch-area calibration, then reload\n"
+"  --reset-touch-area forget saved calibration and use the whole panel\n"
+"  --no-wake-lock     do not hold /sys/power/wake_lock\n"
+"  -h, --help         show this help\n"
+"  -v, --version      show version\n"
+"\n"
+"Touch X/Y swap is chosen automatically from the aspect ratio of the\n"
+"touchscreen's ABS range versus the framebuffer.  Flips cannot be guessed;\n"
+"use --flip-x / --flip-y if the pointer is mirrored.\n"
+"In the terminal, swipe up/down in the text area to browse scrollback.\n");
+}
+
+int main(int argc, char **argv)
+{
+    const char *fb_path = NULL, *touch_path = NULL;
+    int grab = 0, no_touch = 0, no_wake = 0, debug_touch = 0, no_lock = 0;
+    int calibrate = 0, reset_area = 0;
+    int swap_req = -1, flip_x = 0, flip_y = 0;
+    int brightness = -1;
+    int wake_locked = 0;
+    struct FbDev fb;
+    struct TouchDev td;
+    struct UiHwInfo hw;
+    struct Ui ui;
+    struct FbdeskConfig cfg;
+    char err[512];
+    long long last_present = 0;
+    int c;
+
+    enum {
+        OPT_SWAP = 1000, OPT_NOSWAP, OPT_FLIPX, OPT_FLIPY, OPT_NOTOUCH,
+        OPT_NOWAKE, OPT_BRIGHT, OPT_SCAN, OPT_DEBUG_TOUCH, OPT_NOLOCK,
+        OPT_CALIBRATE, OPT_RESET_AREA
+    };
+    static const struct option longopts[] = {
+        { "fb", required_argument, NULL, 'f' },
+        { "touch", required_argument, NULL, 't' },
+        { "grab", no_argument, NULL, 'g' },
+        { "swap", no_argument, NULL, OPT_SWAP },
+        { "no-swap", no_argument, NULL, OPT_NOSWAP },
+        { "flip-x", no_argument, NULL, OPT_FLIPX },
+        { "flip-y", no_argument, NULL, OPT_FLIPY },
+        { "no-touch", no_argument, NULL, OPT_NOTOUCH },
+        { "no-wake-lock", no_argument, NULL, OPT_NOWAKE },
+        { "brightness", required_argument, NULL, OPT_BRIGHT },
+        { "scan-input", no_argument, NULL, OPT_SCAN },
+        { "debug-touch", no_argument, NULL, OPT_DEBUG_TOUCH },
+        { "no-lock", no_argument, NULL, OPT_NOLOCK },
+        { "calibrate", no_argument, NULL, OPT_CALIBRATE },
+        { "reset-touch-area", no_argument, NULL, OPT_RESET_AREA },
+        { "help", no_argument, NULL, 'h' },
+        { "version", no_argument, NULL, 'v' },
+        { NULL, 0, NULL, 0 }
+    };
+
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    while ((c = getopt_long(argc, argv, "f:t:ghv", longopts, NULL)) != -1) {
+        switch (c) {
+        case 'f': fb_path = optarg; break;
+        case 't': touch_path = optarg; break;
+        case 'g': grab = 1; break;
+        case OPT_SWAP: swap_req = 1; break;
+        case OPT_NOSWAP: swap_req = 0; break;
+        case OPT_FLIPX: flip_x = 1; break;
+        case OPT_FLIPY: flip_y = 1; break;
+        case OPT_NOTOUCH: no_touch = 1; break;
+        case OPT_NOWAKE: no_wake = 1; break;
+        case OPT_BRIGHT:
+            brightness = atoi(optarg);
+            if (brightness < 1) brightness = 1;
+            if (brightness > 100) brightness = 100;
+            break;
+        case OPT_SCAN:
+            touch_scan_report(stdout);
+            return 0;
+        case OPT_DEBUG_TOUCH:
+            debug_touch = 1;
+            break;
+        case OPT_NOLOCK:
+            no_lock = 1;
+            break;
+        case OPT_CALIBRATE:
+            calibrate = 1;
+            break;
+        case OPT_RESET_AREA:
+            reset_area = 1;
+            break;
+        case 'h': usage(stdout); return 0;
+        case 'v': printf("fbdesk " FBDESK_VERSION "\n"); return 0;
+        default: usage(stderr); return 2;
+        }
+    }
+    if (optind < argc) {
+        fprintf(stderr, "fbdesk: unexpected argument: %s\n", argv[optind]);
+        usage(stderr);
+        return 2;
+    }
+
+    /* Standalone full-screen calibration mode.  On success reload the
+     * desktop without the startup lock, using the freshly saved area. */
+    if (calibrate) {
+        int rc;
+        struct SysInfo si;
+
+        /* Calibration is also a display mode: make sure a backlight left at
+         * 0 by an earlier screen-off does not leave it invisible. */
+        sysinfo_init(&si);
+        if (brightness >= 0)
+            sysinfo_set_brightness(&si, brightness);
+        if (!no_wake && write_file("/sys/power/wake_lock", "fbdesk") == 0)
+            wake_locked = 1;
+        rc = calibration_run(fb_path, touch_path, swap_req, flip_x, flip_y,
+                             grab);
+        if (wake_locked)
+            write_file("/sys/power/wake_unlock", "fbdesk");
+        if (rc == 0)
+            exec_self(argv, 0, 1);
+        fprintf(stderr, "fbdesk: calibration failed; desktop not reloaded\n");
+        return 1;
+    }
+
+    memset(&td, 0, sizeof(td));
+    td.fd = -1;
+    if (fbdev_open(&fb, fb_path, err, sizeof(err)) != 0) {
+        fprintf(stderr, "fbdesk: framebuffer: %s\n", err);
+        fprintf(stderr, "fbdesk: need a 16/24/32bpp fbdev device and root; "
+                        "try --fb /dev/graphics/fb0\n");
+        return 1;
+    }
+
+    config_load(&cfg);
+    if (reset_area) {
+        touch_area_reset();
+        cfg.has_area = 0;
+        fprintf(stderr, "fbdesk: saved touch area cleared\n");
+    } else if (cfg.has_area) {
+        struct TouchArea ta = cfg.area;
+        if (ta.x >= 0 && ta.y >= 0 && ta.w > 0 && ta.h > 0 &&
+            ta.x + ta.w <= fb.phys_w && ta.y + ta.h <= fb.phys_h &&
+            ta.w >= fb.phys_w * 60 / 100 &&
+            ta.h >= fb.phys_h * 30 / 100) {
+            /* Paint the dead area black, then make the UI believe the
+             * panel is only the calibrated rectangle. */
+            fbdev_clear(&fb);
+            fbdev_set_area(&fb, ta.x, ta.y, ta.w, ta.h);
+        } else {
+            fprintf(stderr, "fbdesk: saved touch area is invalid for "
+                            "%dx%d, ignoring\n", fb.phys_w, fb.phys_h);
+        }
+    }
+
+    memset(&hw, 0, sizeof(hw));
+    hw.fb_w = fb.gfx.w;
+    hw.fb_h = fb.gfx.h;
+    hw.fb_bpp = fb.gfx.bpp;
+    snprintf(hw.fb_path, sizeof(hw.fb_path), "%s", fb.path);
+    snprintf(hw.fb_id, sizeof(hw.fb_id), "%s", fb.id);
+
+    if (!no_touch) {
+        if (touch_open(&td, touch_path, fb.phys_w, fb.phys_h, swap_req,
+                       flip_x, flip_y, grab, err, sizeof(err)) == 0) {
+            hw.touch_present = 1;
+            snprintf(hw.touch_path, sizeof(hw.touch_path), "%s", td.path);
+            snprintf(hw.touch_name, sizeof(hw.touch_name), "%s", td.name);
+            snprintf(hw.touch_summary, sizeof(hw.touch_summary),
+                     "raw %ux%u -> %dx%d, swap=%d flipx=%d flipy=%d",
+                     (unsigned)td.info.x_range, (unsigned)td.info.y_range,
+                     td.sw, td.sh, td.info.swap, td.info.flip_x, td.info.flip_y);
+        } else {
+            fprintf(stderr, "fbdesk: touch: %s\n", err);
+            fprintf(stderr, "fbdesk: continuing without touch input\n");
+            snprintf(hw.touch_summary, sizeof(hw.touch_summary), "not detected");
+        }
+    } else {
+        snprintf(hw.touch_summary, sizeof(hw.touch_summary), "disabled");
+    }
+
+    ui_init(&ui, fb.gfx.w, fb.gfx.h, &hw);
+    ui.persist = 1;
+    if (cfg.has_lock_screen)
+        ui.lockscreen_enabled = cfg.lock_screen ? 1 : 0;
+    if (no_lock || !ui.lockscreen_enabled)
+        ui.screen = SCR_HOME;
+    if (cfg.has_brightness && cfg.brightness >= 1 &&
+        ui.sys.bright.available) {
+        int raw = cfg.brightness;
+        if (raw > ui.sys.bright.max)
+            raw = ui.sys.bright.max;
+        sysinfo_set_brightness_raw(&ui.sys, raw);
+    }
+    if (cfg.has_timeout) {
+        int t = cfg.off_timeout;
+        if (t == 0 || t == 30 || t == 60 || t == 180 || t == 300 ||
+            t == 600 || t == 1800)
+            ui.off_timeout = t;
+    }
+    if (brightness >= 0)
+        sysinfo_set_brightness(&ui.sys, brightness);
+
+    if (!no_wake) {
+        if (write_file("/sys/power/wake_lock", "fbdesk") == 0)
+            wake_locked = 1;
+    }
+
+    {
+        struct sigaction sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_handler = on_signal;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+        sigaction(SIGHUP, &sa, NULL);
+        signal(SIGPIPE, SIG_IGN);
+    }
+
+    fprintf(stderr, "fbdesk " FBDESK_VERSION "\n");
+    fprintf(stderr, "  framebuffer %s: area %dx%d at (%d,%d), panel %dx%d, "
+                    "%dbpp, stride %d, id %.31s\n",
+            fb.path, fb.gfx.w, fb.gfx.h, fb.gfx.origin_x, fb.gfx.origin_y,
+            fb.phys_w, fb.phys_h, fb.gfx.bpp, fb.gfx.stride, fb.id);
+    if (td.fd >= 0) {
+        fprintf(stderr, "  touch %s: \"%s\" raw x[%u..%u] y[%u..%u] -> "
+                        "%dx%d swap=%d flipx=%d flipy=%d%s\n",
+                td.path, td.name, td.info.xmin, td.info.xmax,
+                td.info.ymin, td.info.ymax, td.sw, td.sh, td.info.swap,
+                td.info.flip_x, td.info.flip_y, td.protocol_b ? " (MT-B)" : " (MT-A)");
+    } else {
+        fprintf(stderr, "  touch: none\n");
+    }
+    fprintf(stderr, "  battery: %s; backlight: %s; network: %s\n",
+            ui.sys.bat.present ? ui.sys.bat.status : "not present",
+            ui.sys.bright.available ? ui.sys.bright.path : "not found",
+            ui.sys.has_ip ? ui.sys.ip : "no IPv4");
+
+    while (!g_stop) {
+        struct pollfd pfd[2];
+        int nfds = 1;
+        int pr, tfd;
+        time_t now;
+
+        if (ui.dirty_valid && !ui.screen_off) {
+            long long t = mono_ms();
+            /* Coalesce touch-move storms and cap redraws at ~60 fps.  Only
+             * the dirty rectangle is rendered and copied to /dev/fb0; on
+             * MTK every present still triggers one display pan. */
+            if (last_present == 0 || t - last_present >= 16) {
+                struct Rect dr;
+                if (ui_get_dirty(&ui, &dr)) {
+                    gfx_set_clip(&fb.gfx, dr.x, dr.y, dr.w, dr.h);
+                    ui_render(&ui, &fb.gfx);
+                    fbdev_present_rect(&fb, dr.x, dr.y, dr.w, dr.h);
+                    gfx_set_clip(&fb.gfx, 0, 0, fb.gfx.w, fb.gfx.h);
+                    ui_clear_dirty(&ui);
+                }
+                last_present = mono_ms();
+            }
+        }
+
+        pfd[0].fd = td.fd;
+        pfd[0].events = POLLIN;
+        pfd[0].revents = 0;
+        /* While the screen is off there is no visible terminal, so do not
+         * poll/parse pty output and only wake once a second for the idle
+         * bookkeeping; touch events still wake poll immediately. */
+        tfd = ui.screen_off ? -1 : ui_term_fd(&ui);
+        if (tfd >= 0) {
+            pfd[1].fd = tfd;
+            pfd[1].events = POLLIN;
+            pfd[1].revents = 0;
+            nfds = 2;
+        }
+        pr = poll(pfd, nfds,
+                  ui.screen_off ? 1000 :
+                  (ui.dirty_valid ? 5 :
+                   (ui_cursor_blink_active(&ui) ? 50 : 200)));
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            fprintf(stderr, "fbdesk: poll: %s\n", strerror(errno));
+            break;
+        }
+        if (pfd[0].fd >= 0 && (pfd[0].revents & POLLIN)) {
+            struct TouchEvent ev[32];
+            int n = touch_read(&td, ev, 32), i;
+            for (i = 0; i < n; i++) {
+                static const char *const sname[] = { "HOME", "TERM", "SETTINGS", "LOCK" };
+                int before = ui.screen;
+                int lx = ev[i].x - fb.gfx.origin_x;
+                int ly = ev[i].y - fb.gfx.origin_y;
+
+                if (ev[i].type == TOUCH_DOWN) {
+                    if (lx < 0 || ly < 0 || lx >= ui.w || ly >= ui.h)
+                        continue;
+                } else {
+                    if (lx < 0) lx = 0;
+                    if (ly < 0) ly = 0;
+                    if (lx >= ui.w) lx = ui.w - 1;
+                    if (ly >= ui.h) ly = ui.h - 1;
+                }
+                if (debug_touch)
+                    fprintf(stderr, "touch %s x=%d y=%d\n",
+                            ev[i].type == TOUCH_DOWN ? "DOWN" :
+                            ev[i].type == TOUCH_MOVE ? "MOVE" : "UP",
+                            lx, ly);
+                if (ev[i].type == TOUCH_DOWN)
+                    ui_touch_down(&ui, lx, ly);
+                else if (ev[i].type == TOUCH_MOVE)
+                    ui_touch_move(&ui, lx, ly);
+                else
+                    ui_touch_up(&ui, lx, ly);
+                if (debug_touch && before != ui.screen)
+                    fprintf(stderr, "screen %s -> %s\n",
+                            sname[before < 0 || before > 3 ? 0 : before],
+                            sname[ui.screen < 0 || ui.screen > 3 ? 0 : ui.screen]);
+            }
+            if (ui.calib_requested || ui.power_action)
+                break;
+        }
+        if (nfds == 2 && (pfd[1].revents & (POLLIN | POLLHUP | POLLERR)))
+            ui_term_pump(&ui);
+        now = time(NULL);
+        ui_tick(&ui, now);
+    }
+
+    {
+        int want_calib = ui.calib_requested;
+        int power_action = ui.power_action;
+        if (wake_locked)
+            write_file("/sys/power/wake_unlock", "fbdesk");
+        if (power_action) {
+            do_power_action(power_action);
+            return 1;
+        }
+        /* Do not leave the panel dark/dim if we exit while the idle
+         * screen-off or pre-off dim is active. */
+        if ((ui.screen_off || ui.dimmed) && ui.saved_brightness > 0)
+            sysinfo_set_brightness_raw(&ui.sys, ui.saved_brightness);
+        /* Leave a black panel behind instead of freezing the last desktop
+         * frame on screen after the program exits. */
+        fbdev_clear(&fb);
+        ui_free(&ui);
+        touch_close(&td);
+        fbdev_close(&fb);
+        if (want_calib)
+            exec_self(argv, 1, 0);
+    }
+    return 0;
+}
