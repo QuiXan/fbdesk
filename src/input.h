@@ -62,9 +62,17 @@ int touch_open(struct TouchDev *td, const char *forced, int sw, int sh,
 int touch_read(struct TouchDev *td, struct TouchEvent *out, int max);
 void touch_close(struct TouchDev *td);
 
+enum PowerKeyEvent {
+    POWER_KEY_NONE = 0,
+    POWER_KEY_SHORT,
+    POWER_KEY_LONG
+};
+
 struct PowerKey {
     int fd;
     int grabbed;
+    int pressed;
+    long long press_ms;
     char path[64];
     char name[80];
 };

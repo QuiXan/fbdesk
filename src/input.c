@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef INPUT_PROP_DIRECT
@@ -574,12 +575,20 @@ int power_key_open(struct PowerKey *pk, const char *forced, int grab,
     return 0;
 }
 
+static long long power_mono_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 int power_key_read(struct PowerKey *pk)
 {
-    int presses = 0;
+    int result = POWER_KEY_NONE;
 
     if (pk->fd < 0)
-        return 0;
+        return POWER_KEY_NONE;
     for (;;) {
         struct input_event evs[16];
         ssize_t r, bytes;
@@ -595,14 +604,26 @@ int power_key_read(struct PowerKey *pk)
             break;
         bytes = r / (ssize_t)sizeof(struct input_event);
         for (i = 0; i < (int)bytes; i++) {
-            if (evs[i].type == EV_KEY && evs[i].code == KEY_POWER &&
-                evs[i].value == 1)
-                presses++;
+            if (evs[i].type == EV_KEY && evs[i].code == KEY_POWER) {
+                if (evs[i].value == 1) {
+                    if (!pk->pressed)
+                        pk->press_ms = power_mono_ms();
+                    pk->pressed = 1;
+                } else if (evs[i].value == 0 && pk->pressed) {
+                    long long held = power_mono_ms() - pk->press_ms;
+                    pk->pressed = 0;
+                    /* Act on release: short toggles screen, 3s opens menu. */
+                    if (held >= 3000)
+                        result = POWER_KEY_LONG;
+                    else if (result != POWER_KEY_LONG)
+                        result = POWER_KEY_SHORT;
+                }
+            }
         }
         if (r < (ssize_t)sizeof(evs))
             break;
     }
-    return presses;
+    return result;
 }
 
 void power_key_close(struct PowerKey *pk)

@@ -113,8 +113,9 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   `bl_update` 路径重新应用背光；fbdesk 对 hisi 也每帧 pan，并在 unblank
   后重写亮度，否则会出现“背光已恢复但面板全黑”。
 - 电源键：自动寻找带 `KEY_POWER` 的 evdev（华为通常是 `hisi_on`），默认
-  `EVIOCGRAB` 独占；短按切换熄屏/亮屏。熄屏后不再依赖触摸唤醒，按一下
-  实体电源键即可恢复并回到锁屏；也可以用它主动熄屏。可用 `--power-key PATH`
+  `EVIOCGRAB` 独占；**松开**电源键时才切换熄屏/亮屏（按下不动作，避免
+  长按/抖动误触发）。熄屏后不再依赖触摸唤醒，按一下实体电源键即可恢复并
+  回到锁屏；也可以用它主动熄屏。可用 `--power-key PATH`
   指定设备，或用 `--no-power-key` 关闭。双击亮屏仍然保留。
 - 顶部状态栏：桌面/终端/设置页显示时间（带秒）、IP 和电池；**锁屏时**
   只保留电池，时间和 IP 隐藏。状态栏、应用标题栏和终端标签栏共用同一高度

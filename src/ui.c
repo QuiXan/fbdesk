@@ -396,6 +396,17 @@ void ui_power_key(struct Ui *ui)
         enter_screen_off(ui);
 }
 
+void ui_power_menu_open(struct Ui *ui)
+{
+    if (ui->screen_off)
+        wake_screen(ui);
+    ui->power_menu = 1;
+    ui->active_ctl = CTL_NONE;
+    ui->active_key = -1;
+    ui->last_activity_ms = ui_now_ms();
+    ui_mark_all(ui);
+}
+
 int ui_tick(struct Ui *ui, time_t now)
 {
     int changed = 0, status_changed = 0;

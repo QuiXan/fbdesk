@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.32"
+#define FBDESK_VERSION "0.33"
 
 static volatile sig_atomic_t g_stop;
 
@@ -555,8 +555,12 @@ desktop_loop:
                 break;
         }
         if (power_idx >= 0 && (pfd[power_idx].revents & POLLIN)) {
-            int presses = power_key_read(&pk);
-            while (presses-- > 0) {
+            int pev = power_key_read(&pk);
+            if (pev == POWER_KEY_LONG) {
+                if (debug_touch)
+                    fprintf(stderr, "power key long\n");
+                ui_power_menu_open(&ui);
+            } else if (pev == POWER_KEY_SHORT) {
                 if (debug_touch)
                     fprintf(stderr, "power key\n");
                 ui_power_key(&ui);
