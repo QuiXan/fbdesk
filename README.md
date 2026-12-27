@@ -105,13 +105,16 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   的 `FB_BLANK_POWERDOWN`，不只是把背光调暗；唤醒时 `FB_BLANK_UNBLANK`
   并全量重绘。华为 Kirin710 的 `hisi_fb` 实现了 `fb_blank`；Hermes 实际
   使用的 MTK `mt6795/videox/mtkfb.c` 没有 `fb_blank`，但提供
-  `MTKFB_POWEROFF` / `MTKFB_POWERON` 私有 ioctl。实测 MTK 私有断电会让
-  双击亮屏延迟或失效，因此默认**不**使用这条回退；只有显式传入
-  `--mtk-fb-blank` 才启用，接受触控唤醒异常时可用于测试。标准
+  `MTKFB_POWEROFF` / `MTKFB_POWERON` 私有 ioctl。MTK 私有断电默认不启用，
+  只有显式传入 `--mtk-fb-blank` 才启用；0.35 起在 `MTKFB_POWERON` 后延迟
+  约 200ms，再提交第一帧并最后恢复背光，MTK 上完全断显后双击和电源键都能
+  唤醒。标准
   `FBIOBLANK` 失败且没有启用 MTK 回退时，退回纯背光方案。华为 `hisi_fb`
   在 `FBIOBLANK` 后会把 `bl_updated` 清 0，必须靠一次 `pan_display` 的
   `bl_update` 路径重新应用背光；fbdesk 对 hisi 也每帧 pan，并在 unblank
-  后重写亮度，否则会出现“背光已恢复但面板全黑”。
+  后重写亮度，否则会出现“背光已恢复但面板全黑”。MTK 私有 `MTKFB_POWERON`
+  后还会先等待约 200ms 再提交第一帧，最后才恢复背光；这对应 Android 的
+  HWC 图层恢复 + lights HAL 背光时序。
 - 电源键：自动寻找带 `KEY_POWER` 的 evdev（华为通常是 `hisi_on`），默认
   `EVIOCGRAB` 独占；**松开**电源键时才切换熄屏/亮屏（按下不动作，避免
   长按/抖动误触发）。熄屏后不再依赖触摸唤醒，按一下实体电源键即可恢复并
@@ -318,7 +321,7 @@ TZ=Asia/Shanghai fbdesk --fb /dev/fb0 --grab
 --calibrate        以整屏画“十”的方式重新校准可触摸区域，保存后重载桌面
 --reset-touch-area 删除已保存的触摸区域校准，恢复使用整个面板
 --no-wake-lock     不申请 wake_lock
---mtk-fb-blank     启用 MTK 私有显示断电（会破坏双击亮屏，默认关闭）
+--mtk-fb-blank     启用 MTK 私有显示断电（0.35 起带延迟恢复，默认关闭）
 --power-key PATH   指定电源键 evdev（默认自动扫描 KEY_POWER）
 --no-power-key     不抢占/处理电源键
 ```

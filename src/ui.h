@@ -159,6 +159,7 @@ struct Ui {
     int wake_start_x, wake_start_y;
     long long wake_tap_ms;
     int saved_brightness;    /* brightness to restore on touch wake */
+    int wake_brightness_pending; /* set by wake, applied after first frame */
     long long last_activity_ms;
     int cursor_on;           /* terminal cursor blink state */
     long long cursor_epoch_ms;

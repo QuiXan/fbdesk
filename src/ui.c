@@ -291,6 +291,7 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     ui->wifi_backend = WIFI_BACKEND_NONE;
     ui->dimmed = 0;
     ui->saved_brightness = 0;
+    ui->wake_brightness_pending = 0;
     ui->wake_tap_armed = 0;
     ui->wake_touch_active = 0;
     ui->wake_start_x = ui->wake_start_y = 0;
@@ -367,6 +368,7 @@ static void enter_screen_off(struct Ui *ui)
     }
     ui->screen_off = 1;
     ui->dimmed = 0;
+    ui->wake_brightness_pending = 0;
     ui->power_menu = 0;
     ui->wake_tap_armed = 0;
     ui->wake_touch_active = 0;
@@ -378,8 +380,8 @@ static void wake_screen(struct Ui *ui)
     ui->wake_tap_armed = 0;
     ui->wake_touch_active = 0;
     ui->screen_off = 0;
-    if (ui->sys.bright.available && ui->saved_brightness > 0)
-        sysinfo_set_brightness_raw(&ui->sys, ui->saved_brightness);
+    ui->wake_brightness_pending =
+        (ui->sys.bright.available && ui->saved_brightness > 0) ? 1 : 0;
     ui->dimmed = 0;
     if (ui->lockscreen_enabled)
         relock_now(ui);

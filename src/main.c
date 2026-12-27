@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.34"
+#define FBDESK_VERSION "0.35"
 
 static volatile sig_atomic_t g_stop;
 
@@ -449,6 +449,8 @@ desktop_loop:
         int pr;
         int tab_poll = 0;
         int ti;
+        int wake_delay_ms = 0;
+        int rendered = 0;
         time_t now;
 
         if (!fb.blank_failed && fb.blanked != (ui.screen_off ? 1 : 0)) {
@@ -457,13 +459,16 @@ desktop_loop:
                 fprintf(stderr, "fbdesk: FBIOBLANK %s failed: %s\n",
                         ui.screen_off ? "powerdown" : "unblank",
                         strerror(errno));
-            } else if (was_blanked && !ui.screen_off &&
-                       ui.sys.bright.available && ui.saved_brightness > 0) {
-                /* Re-apply after the panel is back on; writing while the
-                 * panel is off is ignored/deferred by some fbdev drivers. */
-                sysinfo_set_brightness_raw(&ui.sys, ui.saved_brightness);
+            } else if (was_blanked && !ui.screen_off) {
+                /* MTKFB_POWERON resumes the display path, but the panel and
+                 * first frame still need a short settle before the next
+                 * render; Android's HWC/lights sequence is asynchronous too. */
+                if (fb.blank_kind == 2)
+                    wake_delay_ms = 200;
             }
         }
+        if (wake_delay_ms > 0)
+            usleep((useconds_t)wake_delay_ms * 1000);
         if (ui.dirty_valid && !ui.screen_off) {
             long long t = mono_ms();
             /* Coalesce touch-move storms and cap redraws at ~60 fps.  Only
@@ -477,9 +482,18 @@ desktop_loop:
                     fbdev_present_rect(&fb, dr.x, dr.y, dr.w, dr.h);
                     gfx_set_clip(&fb.gfx, 0, 0, fb.gfx.w, fb.gfx.h);
                     ui_clear_dirty(&ui);
+                    rendered = 1;
                 }
                 last_present = mono_ms();
             }
+        }
+        if (rendered && !ui.screen_off && ui.wake_brightness_pending) {
+            /* Backlight comes after the first resumed frame, as in Android's
+             * lights HAL; setting it before the panel is ready can leave the
+             * panel black on some MTK display paths. */
+            if (ui.sys.bright.available && ui.saved_brightness > 0)
+                sysinfo_set_brightness_raw(&ui.sys, ui.saved_brightness);
+            ui.wake_brightness_pending = 0;
         }
 
         pfd[0].fd = td.fd;
@@ -683,7 +697,8 @@ desktop_loop:
         }
         /* Do not leave the panel dark/dim if we exit while the idle
          * screen-off or pre-off dim is active. */
-        if ((ui.screen_off || ui.dimmed) && ui.saved_brightness > 0)
+        if ((ui.screen_off || ui.dimmed || ui.wake_brightness_pending) &&
+            ui.saved_brightness > 0)
             sysinfo_set_brightness_raw(&ui.sys, ui.saved_brightness);
         /* Leave a black panel behind instead of freezing the last desktop
          * frame on screen after the program exits. */
