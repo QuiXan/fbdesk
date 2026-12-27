@@ -1864,7 +1864,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         }
         if (show_exit) {
             ui->pwr_exit.x = x + pad;
-            ui->pwr_exit.y = by + 2 * sq + gap;
+            ui->pwr_exit.y = by + 2 * sq + 2 * gap;
             ui->pwr_exit.w = bw - 2 * pad;
             ui->pwr_exit.h = exit_h;
             ui_kit_power_button(ui, g, &ui->pwr_exit, T("exit"), 0, 0,
