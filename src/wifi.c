@@ -166,6 +166,8 @@ static int command_exists(const char *name)
     }
     {
         static const char *const extra[] = {
+            "/vendor/bin", "/system/bin", "/system/xbin", "/product/bin",
+            "/system_ext/bin", "/odm/bin",
             "/usr/sbin", "/usr/bin", "/sbin", "/bin", NULL,
         };
         int i;

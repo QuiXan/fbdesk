@@ -21,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.44"
+#define FBDESK_VERSION "0.45"
 
 static volatile sig_atomic_t g_stop;
 
@@ -190,6 +190,28 @@ static void android_services_restore(void)
         (void)android_service_set(android_services[i].name, 1);
         android_services[i].stopped = 0;
     }
+}
+
+/* Termux's su environment has PATH without /vendor/bin, which hides the
+ * vendor wpa_cli even though the binary is present.  Always put Android's
+ * standard directories in front when running on Android. */
+static void ensure_android_path(void)
+{
+    static const char prefix[] =
+        "/vendor/bin:/system/bin:/system/xbin:/product/bin:"
+        "/system_ext/bin:/odm/bin:/apex/com.android.runtime/bin";
+    const char *old = getenv("PATH");
+    char *path;
+
+    if (access("/system/bin", X_OK) != 0)
+        return;
+    path = malloc(sizeof(prefix) + (old ? strlen(old) : 0) + 2);
+    if (!path)
+        return;
+    snprintf(path, sizeof(prefix) + (old ? strlen(old) : 0) + 2,
+             "%s%s%s", prefix, (old && old[0]) ? ":" : "", old ? old : "");
+    setenv("PATH", path, 1);
+    free(path);
 }
 
 static void daemonize_process(void)
@@ -370,6 +392,7 @@ int main(int argc, char **argv)
         { NULL, 0, NULL, 0 }
     };
 
+    ensure_android_path();
     setvbuf(stderr, NULL, _IOLBF, 0);
     setvbuf(stdout, NULL, _IOLBF, 0);
     while ((c = getopt_long(argc, argv, "f:t:ghvd", longopts, NULL)) != -1) {
