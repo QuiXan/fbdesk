@@ -1,6 +1,7 @@
 #!/bin/sh
-# Build the small static arm64 fbdesk using musl libc (about 258 KiB,
-# compared with roughly 1 MiB for a static glibc build).
+# Build arm64 fbdesk using musl libc.  STATIC=y (default) produces the small
+# static binary; STATIC=n links against libc.so and needs the musl loader on
+# the target (/lib/ld-musl-aarch64.so.1).
 #
 # It downloads the Debian arm64 musl/musl-dev .deb files into .musl-cache
 # (no root, no installation) and extracts them into .musl-sysroot.  Only the
@@ -54,18 +55,32 @@ CFLAGS="-std=gnu11 -Os -Wall -Wextra -Wno-unused-parameter
 
 rm -rf "$OBJ"
 mkdir -p "$OBJ"
-SRC="src/gfx.c src/sysinfo.c src/vt.c src/pty.c src/config.c src/ui.c src/input.c src/fbdev.c src/calib.c src/main.c"
+SRC=${SRC:-"src/gfx.c src/sysinfo.c src/vt.c src/pty.c src/config.c src/theme.c src/ui_kit.c src/home.c src/keyboard.c src/terminal.c src/ui.c src/input.c src/fbdev.c src/calib.c src/main.c"}
+STATIC=${STATIC:-y}
 for f in $SRC; do
     # shellcheck disable=SC2086
     "$CC" $CFLAGS -c "$f" -o "$OBJ/$(basename "${f%.c}").o"
 done
 
-# shellcheck disable=SC2086
-"$CC" -nostdlib -static -no-pie -Wl,--gc-sections -Wl,--build-id=none \
-    -Wl,-z,noseparate-code -s -o "$ROOT/fbdesk" \
-    "$LIBDIR/crt1.o" "$LIBDIR/crti.o" "$GCCLIBDIR/crtbeginT.o" "$OBJ"/*.o \
-    -Wl,--start-group "$GCCLIB" "$GCCLIBDIR/libgcc_eh.a" "$LIBDIR/libc.a" \
-    -Wl,--end-group "$GCCLIBDIR/crtend.o" "$LIBDIR/crtn.o"
+if [ "$STATIC" = "y" ]; then
+    # shellcheck disable=SC2086
+    "$CC" -nostdlib -static -no-pie -Wl,--gc-sections -Wl,--build-id=none \
+        -Wl,-z,noseparate-code -s -o "$ROOT/fbdesk" \
+        "$LIBDIR/crt1.o" "$LIBDIR/crti.o" "$GCCLIBDIR/crtbeginT.o" "$OBJ"/*.o \
+        -Wl,--start-group "$GCCLIB" "$GCCLIBDIR/libgcc_eh.a" "$LIBDIR/libc.a" \
+        -Wl,--end-group "$GCCLIBDIR/crtend.o" "$LIBDIR/crtn.o"
+    MODE=static
+else
+    # shellcheck disable=SC2086
+    "$CC" -nostdlib -no-pie -Wl,--gc-sections -Wl,--build-id=none \
+        -Wl,-z,noseparate-code -s \
+        -Wl,--dynamic-linker=/lib/ld-musl-aarch64.so.1 \
+        -o "$ROOT/fbdesk" \
+        "$LIBDIR/crt1.o" "$LIBDIR/crti.o" "$GCCLIBDIR/crtbeginT.o" "$OBJ"/*.o \
+        -Wl,--start-group "$GCCLIB" "$GCCLIBDIR/libgcc_eh.a" "$LIBDIR/libc.so" \
+        -Wl,--end-group "$GCCLIBDIR/crtend.o" "$LIBDIR/crtn.o"
+    MODE=dynamic
+fi
 
 ls -l "$ROOT/fbdesk"
-echo "built static musl arm64: $ROOT/fbdesk"
+echo "built $MODE musl arm64: $ROOT/fbdesk"

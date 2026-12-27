@@ -11,6 +11,7 @@
  */
 #define _GNU_SOURCE
 #include "../src/ui.h"
+#include "../src/theme.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -453,7 +454,7 @@ static int handle_command(struct Sim *s, char *line)
                "cursor_on=%d bright=%d raw=%d/%d timeout=%d dimmed=%d "
                "calib=%d pwr=%d pwr_action=%d hist=%d lockscreen=%d "
                "tabs=%d active_tab=%d barh=%d marginl=%d marginr=%d "
-               "setpage=%d activity_age_ms=%lld\n",
+               "setpage=%d accent=%d activity_age_ms=%lld\n",
                sn[s->ui.screen], s->ui.screen_off, s->ui.kb_page,
                s->ui.lock_progress, s->ui.cursor_on, s->ui.sys.bright.cur,
                s->ui.sys.bright.raw, s->ui.sys.bright.max,
@@ -463,7 +464,7 @@ static int handle_command(struct Sim *s, char *line)
                s->ui.lockscreen_enabled, s->ui.tab_count,
                s->ui.active_tab, s->ui.bar_height,
                s->ui.status_margin_left, s->ui.status_margin_right,
-               s->ui.settings_page,
+               s->ui.settings_page, theme_accent_index(),
                sim_now_ms() - s->ui.last_activity_ms);
         fflush(stdout);
     } else if (strcmp(cmd, "shot") == 0) {
@@ -494,6 +495,14 @@ static int handle_command(struct Sim *s, char *line)
                 s->ui.set_root_system.w / 2,
                 s->ui.set_root_system.y +
                 s->ui.set_root_system.h / 2);
+    } else if (strcmp(cmd, "theme-plus") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.theme_plus_rect.x + s->ui.theme_plus_rect.w / 2,
+                s->ui.theme_plus_rect.y + s->ui.theme_plus_rect.h / 2);
+    } else if (strcmp(cmd, "theme-minus") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.theme_minus_rect.x + s->ui.theme_minus_rect.w / 2,
+                s->ui.theme_minus_rect.y + s->ui.theme_minus_rect.h / 2);
     } else if (strcmp(cmd, "open-calib") == 0) {
         sim_unlock(s);
         sim_render(s);

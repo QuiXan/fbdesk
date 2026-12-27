@@ -27,6 +27,8 @@ struct FbdeskConfig {
     int status_margin_left;  /* percent of UI width added on the left */
     int has_status_margin_right;
     int status_margin_right; /* percent of UI width added on the right */
+    int has_theme_accent;
+    unsigned int theme_accent; /* 0xRRGGBB; presets or a custom colour */
 };
 
 /* Load/save the first usable config file.  Currently stores touch_area,
@@ -40,6 +42,7 @@ int config_update_timeout(int seconds);
 int config_update_lock_screen(int enabled);
 int config_update_bar_height(int percent);
 int config_update_status_margins(int left, int right);
+int config_update_theme_accent(unsigned int rgb);
 
 /* Calibration helpers, implemented on top of the same file. */
 int touch_area_load(struct TouchArea *a);

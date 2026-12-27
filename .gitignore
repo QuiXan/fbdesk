@@ -4,6 +4,9 @@
 /tests/test_vt
 /tests/test_calib
 
+# Python bytecode from the build/menuconfig helpers
+__pycache__/
+
 # musl toolchain caches and object files
 /.musl-obj/
 /.musl-cache/

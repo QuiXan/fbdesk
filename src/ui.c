@@ -1,6 +1,12 @@
 #define _GNU_SOURCE
 #include "ui.h"
+#include "build_config.h"
 #include "config.h"
+#include "home.h"
+#include "terminal.h"
+#include "ui_kit.h"
+#include "theme.h"
+#include "ui_internal.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -8,11 +14,7 @@
 #include <string.h>
 #include <time.h>
 
-#define KB_ROWS 6
-#define KB_COLS 13
 #define WAKE_DOUBLE_TAP_MS 500
-#define SLIDER_TH_U 24
-#define ACTIVE_TAB(ui) (&(ui)->tabs[(ui)->active_tab])
 
 /* screen-off timeout stops in seconds; 0 means never */
 static const int timeout_stops[] = { 30, 60, 180, 300, 600, 1800, 0 };
@@ -21,122 +23,6 @@ static const char *const timeout_labels[] = {
 };
 #define TIMEOUT_STOPS 7
 static int timeout_index(int sec);
-
-enum {
-    K_CHAR = 0,
-    K_BACKSPACE,
-    K_ENTER,
-    K_SHIFT,
-    K_CTRL,
-    K_ALT,
-    K_PAGE,                  /* toggle main <-> symbol page (Win position) */
-    K_ESC,
-    K_TAB,
-    K_HOME,
-    K_END,
-    K_UP,
-    K_DOWN,
-    K_LEFT,
-    K_RIGHT,
-    K_F1, K_F2, K_F3, K_F4, K_F5, K_F6,
-    K_F7, K_F8, K_F9, K_F10, K_F11, K_F12
-};
-
-/* Fixed top row: esc, tab, home, end and four arrows. */
-static const struct KeyDef kb_nav[9] = {
-    {"esc", K_ESC, 11}, {"tab", K_TAB, 11}, {"home", K_HOME, 13},
-    {"end", K_END, 12}, {"left", K_LEFT, 13}, {"up", K_UP, 9},
-    {"down", K_DOWN, 12}, {"right", K_RIGHT, 15}, {NULL, 0, 0}
-};
-
-/* Page 0: the normal letter/number keyboard (5 rows below kb_nav). */
-static const struct KeyDef kb_alpha[5][KB_COLS] = {
-    {
-        {"1", K_CHAR, 10}, {"2", K_CHAR, 10}, {"3", K_CHAR, 10},
-        {"4", K_CHAR, 10}, {"5", K_CHAR, 10}, {"6", K_CHAR, 10},
-        {"7", K_CHAR, 10}, {"8", K_CHAR, 10}, {"9", K_CHAR, 10},
-        {"0", K_CHAR, 10}, {NULL, 0, 0}
-    },
-    {
-        {"q", K_CHAR, 10}, {"w", K_CHAR, 10}, {"e", K_CHAR, 10},
-        {"r", K_CHAR, 10}, {"t", K_CHAR, 10}, {"y", K_CHAR, 10},
-        {"u", K_CHAR, 10}, {"i", K_CHAR, 10}, {"o", K_CHAR, 10},
-        {"p", K_CHAR, 10}, {NULL, 0, 0}
-    },
-    {
-        {"a", K_CHAR, 10}, {"s", K_CHAR, 10}, {"d", K_CHAR, 10},
-        {"f", K_CHAR, 10}, {"g", K_CHAR, 10}, {"h", K_CHAR, 10},
-        {"j", K_CHAR, 10}, {"k", K_CHAR, 10}, {"l", K_CHAR, 10},
-        {NULL, 0, 0}
-    },
-    {
-        {"shift", K_SHIFT, 13}, {"z", K_CHAR, 9}, {"x", K_CHAR, 9},
-        {"c", K_CHAR, 9}, {"v", K_CHAR, 9}, {"b", K_CHAR, 9},
-        {"n", K_CHAR, 9}, {"m", K_CHAR, 9}, {"del", K_BACKSPACE, 15},
-        {NULL, 0, 0}
-    },
-    {
-        {"ctrl", K_CTRL, 12}, {"?123", K_PAGE, 12}, {"alt", K_ALT, 10},
-        {" ", K_CHAR, 32}, {".", K_CHAR, 8}, {"/", K_CHAR, 8},
-        {"enter", K_ENTER, 14}, {NULL, 0, 0}
-    }
-};
-
-/* Page 1: function keys and extra symbols.  The second key on the bottom
- * row toggles back to the main page, in the same position as the main
- * page's second-page key (the "Win" key slot of a PC bottom row). */
-static const struct KeyDef kb_symbols[5][KB_COLS] = {
-    {
-        {"f1", K_F1, 10}, {"f2", K_F2, 10}, {"f3", K_F3, 10},
-        {"f4", K_F4, 10}, {"f5", K_F5, 10}, {"f6", K_F6, 10},
-        {"f7", K_F7, 10}, {"f8", K_F8, 10}, {"f9", K_F9, 10},
-        {"f10", K_F10, 14}, {"f11", K_F11, 14}, {"f12", K_F12, 14},
-        {NULL, 0, 0}
-    },
-    {
-        {"-", K_CHAR, 10}, {"_", K_CHAR, 10}, {"=", K_CHAR, 10},
-        {"+", K_CHAR, 10}, {"/", K_CHAR, 10}, {"\\", K_CHAR, 10},
-        {"|", K_CHAR, 10}, {"~", K_CHAR, 10}, {"`", K_CHAR, 10},
-        {"\"", K_CHAR, 10}, {",", K_CHAR, 10}, {NULL, 0, 0}
-    },
-    {
-        {"!", K_CHAR, 10}, {"@", K_CHAR, 10}, {"#", K_CHAR, 10},
-        {"$", K_CHAR, 10}, {"%", K_CHAR, 10}, {"^", K_CHAR, 10},
-        {"&", K_CHAR, 10}, {"*", K_CHAR, 10}, {"(", K_CHAR, 10},
-        {")", K_CHAR, 10}, {NULL, 0, 0}
-    },
-    {
-        {"[", K_CHAR, 10}, {"]", K_CHAR, 10}, {"{", K_CHAR, 10},
-        {"}", K_CHAR, 10}, {"<", K_CHAR, 10}, {">", K_CHAR, 10},
-        {";", K_CHAR, 10}, {":", K_CHAR, 10}, {"'", K_CHAR, 10},
-        {"?", K_CHAR, 10}, {"del", K_BACKSPACE, 16}, {NULL, 0, 0}
-    },
-    {
-        {"ctrl", K_CTRL, 12}, {"abc", K_PAGE, 12}, {" ", K_CHAR, 56},
-        {"enter", K_ENTER, 15}, {NULL, 0, 0}
-    }
-};
-
-static uint32_t col(struct Gfx *g, int r, int gc, int b)
-{
-    return gfx_rgb(g, (uint8_t)r, (uint8_t)gc, (uint8_t)b);
-}
-
-static int min_int(int a, int b)
-{
-    return a < b ? a : b;
-}
-
-static int max_int(int a, int b)
-{
-    return a > b ? a : b;
-}
-
-static void text_center(struct Gfx *g, int cx, int y, const char *s, int scale,
-                        uint32_t color)
-{
-    gfx_text(g, cx - gfx_text_width(s, scale) / 2, y, s, scale, color);
-}
 
 /* Draw one (possibly long) line, wrapping at spaces or, for an overlong
  * single token, at characters.  Returns the next baseline y. */
@@ -196,7 +82,7 @@ static int draw_wrapped(struct Gfx *g, int x, int y, int maxw, const char *s,
     return y;
 }
 
-static long long ui_now_ms(void)
+long long ui_now_ms(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -273,7 +159,7 @@ static void mark_display_card(struct Ui *ui, int idx)
 {
     struct Rect r;
 
-    if (idx < 0 || idx > 3)
+    if (idx < 0 || idx > 4)
         return;
     r = ui->set_card[idx];
     if (r.w <= 0) {
@@ -294,12 +180,6 @@ static void mark_home_icon(struct Ui *ui, int i)
         return;
     ui_mark_dirty(ui, ui->icon_rect[i].x - m, ui->icon_rect[i].y - m,
                   ui->icon_rect[i].w + 2 * m, ui->icon_rect[i].h + 2 * m);
-}
-
-static void mark_term_scroll(struct Ui *ui)
-{
-    ui_mark_dirty(ui, 0, ui->status_h, ui->w,
-                  ui->term_text_bottom - ui->status_h);
 }
 
 static int lock_clock_scale(const struct Ui *ui)
@@ -323,325 +203,6 @@ static void mark_lock_clock(struct Ui *ui)
     int time_y = ui->status_h + (h - ui->status_h - time_h) / 2;
 
     ui_mark_dirty(ui, 0, time_y - 2, w, time_h + 4);
-}
-
-static void mark_term_cursor(struct Ui *ui)
-{
-    int cw, ch;
-
-    if (ui->screen != SCR_TERM || !ACTIVE_TAB(ui)->started || ACTIVE_TAB(ui)->hist_view > 0 ||
-        !ACTIVE_TAB(ui)->vt.cursor_visible)
-        return;
-    cw = 8 * ui->term_fs;
-    ch = 16 * ui->term_fs;
-    ui_mark_dirty(ui, ui->term_x + ACTIVE_TAB(ui)->vt.cx * cw,
-                  ui->term_y + ACTIVE_TAB(ui)->vt.cy * ch, cw, ch);
-}
-
-static void cursor_reset(struct Ui *ui)
-{
-    ui->cursor_on = 1;
-    ui->cursor_epoch_ms = ui_now_ms();
-}
-
-int ui_cursor_blink_active(const struct Ui *ui)
-{
-    return !ui->screen_off && !ui->power_menu && !ui->tab_close_confirm &&
-           ui->screen == SCR_TERM && ACTIVE_TAB(ui)->started &&
-           ACTIVE_TAB(ui)->vt.cursor_visible && ACTIVE_TAB(ui)->hist_view == 0;
-}
-
-static void cursor_blink_tick(struct Ui *ui)
-{
-    long long elapsed;
-    int on;
-
-    if (!ui_cursor_blink_active(ui))
-        return;
-    elapsed = ui_now_ms() - ui->cursor_epoch_ms;
-    on = elapsed < 0 ? 1 : (((elapsed / 500) % 2) == 0);
-    if (on != ui->cursor_on) {
-        ui->cursor_on = on;
-        mark_term_cursor(ui);
-    }
-}
-
-static void calc_term_geom(struct Ui *ui)
-{
-    int u = ui->u;
-    int fs = max_int(2, u - 1);
-    int pad = 4 * u;
-    int top = ui->status_h + ui->header_h + ui->tab_h + 2 * u;
-    int bot = ui->kb_visible ? ui->h - KB_ROWS * ui->key_h : ui->h;
-    int sb_w = max_int(8, 8 * u);
-    int sb_gap = max_int(2, u);
-    int cols, rows;
-
-    cols = (ui->w - 2 * pad - sb_gap - sb_w) / (8 * fs);
-    rows = (bot - top - pad) / (16 * fs);
-    if (cols < 1)
-        cols = 1;
-    if (cols > VT_MAX_COLS)
-        cols = VT_MAX_COLS;
-    if (rows < 1)
-        rows = 1;
-    if (rows > VT_MAX_ROWS)
-        rows = VT_MAX_ROWS;
-    ui->term_fs = fs;
-    ui->term_x = pad;
-    ui->term_y = top;
-    ui->term_cols = cols;
-    ui->term_rows = rows;
-    ui->term_text_top = ui->status_h + ui->header_h + ui->tab_h;
-    ui->term_text_bottom = bot;
-    ui->term_sb_x = ui->w - pad - sb_w;
-    ui->term_sb_y = top;
-    ui->term_sb_w = sb_w;
-    ui->term_sb_h = rows * 16 * fs;
-}
-
-static void term_tab_start(struct Ui *ui, int idx)
-{
-    struct TermTab *t;
-    char err[128];
-
-    if (idx < 0 || idx >= TERM_MAX_TABS)
-        return;
-    t = &ui->tabs[idx];
-    if (t->started)
-        return;
-    vt_init(&t->vt, ui->term_cols, ui->term_rows);
-    t->started = 1;
-    t->exit_shown = 0;
-    t->error_shown = 0;
-    t->hist_view = 0;
-    if (shell_start(&t->sh, ui->term_cols, ui->term_rows, err, sizeof(err)) != 0) {
-        char buf[512];
-        snprintf(t->error, sizeof(t->error), "%s", err);
-        snprintf(buf, sizeof(buf), "\r\n%s\r\n", t->error);
-        vt_feed(&t->vt, (const unsigned char *)buf, strlen(buf));
-        t->error_shown = 1;
-    }
-}
-
-static void term_message(struct Ui *ui, const char *text)
-{
-    char buf[512];
-    int n;
-    struct TermTab *t = ACTIVE_TAB(ui);
-
-    if (!t->started || !t->vt.grid)
-        return;
-    n = snprintf(buf, sizeof(buf), "\r\n%s\r\n", text);
-    if (n > 0)
-        vt_feed(&t->vt, (const unsigned char *)buf,
-                (size_t)min_int(n, (int)sizeof(buf) - 1));
-}
-
-static void term_ensure(struct Ui *ui)
-{
-    calc_term_geom(ui);
-    if (ui->tab_count <= 0) {
-        memset(&ui->tabs[0], 0, sizeof(ui->tabs[0]));
-        ui->tabs[0].sh.fd = -1;
-        ui->active_tab = 0;
-        ui->tab_count = 1;
-    }
-    if (ui->active_tab < 0 || ui->active_tab >= ui->tab_count)
-        ui->active_tab = ui->tab_count - 1;
-    term_tab_start(ui, ui->active_tab);
-}
-
-static void term_sync(struct Ui *ui, int reset_view)
-{
-    int cleared = 0;
-    struct TermTab *t = ACTIVE_TAB(ui);
-
-    calc_term_geom(ui);
-    if (!t->started || !t->vt.grid)
-        return;
-    if (t->vt.cols != ui->term_cols || t->vt.rows != ui->term_rows) {
-        cleared = vt_resize(&t->vt, ui->term_cols, ui->term_rows);
-        shell_resize(&t->sh, ui->term_cols, ui->term_rows);
-    }
-    if (reset_view || cleared)
-        t->hist_view = 0;
-    if (t->hist_view > t->vt.hist_count)
-        t->hist_view = t->vt.hist_count;
-}
-
-static void term_restart(struct Ui *ui)
-{
-    struct TermTab *t = ACTIVE_TAB(ui);
-    char err[128];
-
-    if (!t->started) {
-        term_ensure(ui);
-        return;
-    }
-    shell_stop(&t->sh);
-    term_sync(ui, 1);
-    if (shell_start(&t->sh, ui->term_cols, ui->term_rows, err, sizeof(err)) == 0) {
-        t->exit_shown = 0;
-        t->error_shown = 0;
-    } else {
-        snprintf(t->error, sizeof(t->error), "%s", err);
-        term_message(ui, t->error);
-        t->exit_shown = 1;
-    }
-    t->hist_view = 0;
-}
-
-static void term_reset_drag(struct Ui *ui)
-{
-    ui->active_ctl = CTL_NONE;
-    ui->active_key = -1;
-    ui->term_scroll_drag = 0;
-    ui->term_sb_drag = 0;
-    ui->term_sb_grab = 0;
-}
-
-static void term_activate_tab(struct Ui *ui, int idx)
-{
-    if (idx < 0 || idx >= ui->tab_count || idx == ui->active_tab)
-        return;
-    ui->active_tab = idx;
-    term_reset_drag(ui);
-    calc_term_geom(ui);
-    term_sync(ui, 0);
-    cursor_reset(ui);
-    ui_mark_all(ui);
-}
-
-static int term_add_tab(struct Ui *ui)
-{
-    int idx;
-
-    calc_term_geom(ui);
-    if (ui->tab_count >= TERM_MAX_TABS)
-        return -1;
-    idx = ui->tab_count;
-    memset(&ui->tabs[idx], 0, sizeof(ui->tabs[idx]));
-    ui->tabs[idx].sh.fd = -1;
-    ui->tab_count++;
-    ui->active_tab = idx;
-    term_tab_start(ui, idx);
-    term_reset_drag(ui);
-    cursor_reset(ui);
-    ui_mark_all(ui);
-    return idx;
-}
-
-static void term_close_tab(struct Ui *ui, int idx)
-{
-    struct TermTab *t;
-    int i;
-
-    if (idx < 0 || idx >= ui->tab_count)
-        return;
-    t = &ui->tabs[idx];
-    if (t->started) {
-        shell_stop(&t->sh);
-        vt_free(&t->vt);
-    }
-    for (i = idx; i + 1 < ui->tab_count; i++)
-        ui->tabs[i] = ui->tabs[i + 1];
-    memset(&ui->tabs[ui->tab_count - 1], 0,
-           sizeof(ui->tabs[ui->tab_count - 1]));
-    ui->tabs[ui->tab_count - 1].sh.fd = -1;
-    ui->tab_count--;
-    ui->tab_close_confirm = 0;
-    ui->tab_close_index = -1;
-    term_reset_drag(ui);
-    if (ui->tab_count <= 0) {
-        ui->tab_count = 0;
-        ui->active_tab = 0;
-        ui->screen = SCR_HOME;
-        ui_mark_all(ui);
-        return;
-    }
-    if (ui->active_tab > idx)
-        ui->active_tab--;
-    else if (ui->active_tab >= ui->tab_count)
-        ui->active_tab = ui->tab_count - 1;
-    calc_term_geom(ui);
-    term_sync(ui, 0);
-    cursor_reset(ui);
-    ui_mark_all(ui);
-}
-
-static int term_tab_busy(struct Ui *ui, int idx)
-{
-    if (idx < 0 || idx >= ui->tab_count)
-        return 0;
-    return ui->tabs[idx].started && shell_busy(&ui->tabs[idx].sh);
-}
-
-int ui_term_fd_at(const struct Ui *ui, int idx)
-{
-    if (idx < 0 || idx >= ui->tab_count)
-        return -1;
-    if (!ui->tabs[idx].started || !ui->tabs[idx].sh.running ||
-        ui->tabs[idx].sh.fd < 0)
-        return -1;
-    return ui->tabs[idx].sh.fd;
-}
-
-int ui_term_pump_at(struct Ui *ui, int idx)
-{
-    char buf[4096];
-    int any = 0, i;
-    struct TermTab *t;
-
-    if (idx < 0 || idx >= ui->tab_count)
-        return 0;
-    t = &ui->tabs[idx];
-    if (!t->started || !t->sh.running)
-        return 0;
-    for (i = 0; i < 16; i++) {
-        int r = shell_read(&t->sh, buf, sizeof(buf));
-        if (r > 0) {
-            vt_feed(&t->vt, (const unsigned char *)buf, (size_t)r);
-            any = 1;
-            continue;
-        }
-        if (r == 0)
-            break;
-        shell_stop(&t->sh);
-        if (!t->exit_shown) {
-            vt_feed(&t->vt,
-                    (const unsigned char *)"\r\n[shell exited - press Enter to restart]\r\n",
-                    strlen("\r\n[shell exited - press Enter to restart]\r\n"));
-            t->exit_shown = 1;
-            any = 1;
-        }
-        break;
-    }
-    if (any) {
-        if (t->hist_view > t->vt.hist_count)
-            t->hist_view = t->vt.hist_count;
-        if (idx == ui->active_tab) {
-            cursor_reset(ui);
-            if (ui->screen == SCR_TERM)
-                ui_mark_dirty(ui, 0, ui->term_text_top, ui->w,
-                              ui->term_text_bottom - ui->term_text_top);
-        }
-    }
-    return any;
-}
-
-int ui_term_fd(const struct Ui *ui)
-{
-    return ui_term_fd_at(ui, ui->active_tab);
-}
-
-int ui_term_pump(struct Ui *ui)
-{
-    int i, any = 0;
-
-    for (i = 0; i < ui->tab_count; i++)
-        any |= ui_term_pump_at(ui, i);
-    return any;
 }
 
 static void update_clock(struct Ui *ui, time_t now)
@@ -679,20 +240,14 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     }
     /* Status bar, application title bar and terminal tab bar share one
      * height, adjustable as a percentage of the UI height. */
-    ui->bar_height = BAR_HEIGHT_DEFAULT;
+    ui->bar_height = CONFIG_DEFAULT_BAR_HEIGHT;
     ui->status_h = ui->header_h = ui->tab_h =
-        max_int(30, h * BAR_HEIGHT_DEFAULT / 100);
+        max_int(30, h * CONFIG_DEFAULT_BAR_HEIGHT / 100);
+    ui->status_margin_left = CONFIG_DEFAULT_STATUS_MARGIN_LEFT;
+    ui->status_margin_right = CONFIG_DEFAULT_STATUS_MARGIN_RIGHT;
     ui->key_h = min_int(46 * ui->u, max_int(20, h * 36 / 100 / KB_ROWS));
     ui->screen = SCR_LOCK;
     ui->active_key = -1;
-    ui->tab_close_index = -1;
-    ui->term_fs = max_int(2, ui->u - 1);
-    ui->term_cols = 0;
-    ui->term_rows = 0;
-    for (int i = 0; i < TERM_MAX_TABS; i++) {
-        ui->tabs[i].sh.fd = -1;
-        ui->tabs[i].sh.pid = 0;
-    }
     if (hw) {
         ui->hw = *hw;
         ui->hw.fb_path[sizeof(ui->hw.fb_path) - 1] = 0;
@@ -707,44 +262,23 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     ui->last_bat_check = 0;
     ui->last_activity_ms = ui_now_ms();
     ui->screen_off = 0;
-    ui->off_timeout = 60;
-    ui->lockscreen_enabled = 1;
+    ui->off_timeout = CONFIG_DEFAULT_OFF_TIMEOUT;
+    ui->lockscreen_enabled = CONFIG_DEFAULT_LOCK_SCREEN ? 1 : 0;
     ui->dimmed = 0;
     ui->saved_brightness = 0;
     ui->wake_tap_armed = 0;
     ui->wake_touch_active = 0;
     ui->wake_start_x = ui->wake_start_y = 0;
     ui->wake_tap_ms = 0;
-    cursor_reset(ui);
-    calc_term_geom(ui);
+    theme_set_accent_index(CONFIG_DEFAULT_THEME_ACCENT);
+    terminal_init(ui);
+    home_layout(ui);
     ui_mark_all(ui);
 }
 
 void ui_free(struct Ui *ui)
 {
-    int i;
-
-    for (i = 0; i < ui->tab_count; i++) {
-        if (ui->tabs[i].started) {
-            shell_stop(&ui->tabs[i].sh);
-            vt_free(&ui->tabs[i].vt);
-            ui->tabs[i].started = 0;
-        }
-    }
-    ui->tab_count = 0;
-}
-
-static void term_resize_all(struct Ui *ui)
-{
-    int i, active = ui->active_tab;
-
-    for (i = 0; i < ui->tab_count; i++) {
-        ui->active_tab = i;
-        calc_term_geom(ui);
-        term_sync(ui, 0);
-    }
-    ui->active_tab = active;
-    calc_term_geom(ui);
+    terminal_free(ui);
 }
 
 /* Rebuild the desktop layout for a new display/touch area while keeping
@@ -758,6 +292,7 @@ void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
     int bar = ui->bar_height, timeout = ui->off_timeout;
     int margin_l = ui->status_margin_left;
     int margin_r = ui->status_margin_right;
+    unsigned int accent = theme_accent_rgb();
     struct BrightnessInfo bright = ui->sys.bright;
 
     memcpy(saved, ui->tabs, sizeof(saved));
@@ -770,11 +305,12 @@ void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
     ui_set_bar_height(ui, bar);
     ui->status_margin_left = margin_l;
     ui->status_margin_right = margin_r;
+    theme_set_accent_rgb(accent);
     ui->off_timeout = timeout;
     if (bright.available)
         ui->sys.bright = bright;
     ui->screen = SCR_HOME;
-    term_resize_all(ui);
+    terminal_resize_all(ui);
     ui_mark_all(ui);
 }
 
@@ -896,7 +432,7 @@ int ui_tick(struct Ui *ui, time_t now)
     }
     if (status_changed)
         ui_mark_dirty(ui, 0, 0, ui->w, ui->status_h);
-    cursor_blink_tick(ui);
+    terminal_cursor_blink_tick(ui);
     return changed;
 }
 
@@ -911,8 +447,8 @@ static void draw_battery_icon(struct Ui *ui, struct Gfx *g, int x, int y,
     int bw = 30 * u, bh = 15 * u, nub = 3 * u;
     int border = max_int(2, u);
     int inner_w, inner_h, fillw;
-    uint32_t fg = col(g, 220, 228, 236);
-    uint32_t bg = col(g, 10, 15, 22);
+    uint32_t fg = theme_col(g, &fb_theme.fg);
+    uint32_t bg = theme_col(g, &fb_theme.bar);
     uint32_t fill;
 
     gfx_fill(g, x, y, bw, bh, fg);
@@ -921,13 +457,13 @@ static void draw_battery_icon(struct Ui *ui, struct Gfx *g, int x, int y,
     if (level < 0)
         return;
     if (charging)
-        fill = col(g, 70, 205, 150);
+        fill = theme_col(g, &fb_theme.ok);
     else if (level <= 15)
-        fill = col(g, 235, 90, 95);
+        fill = theme_col(g, &fb_theme.danger);
     else if (level <= 35)
-        fill = col(g, 235, 190, 90);
+        fill = theme_col(g, &fb_theme.warn);
     else
-        fill = col(g, 90, 210, 145);
+        fill = theme_col(g, &fb_theme.ok);
     inner_w = bw - 4 * border;
     inner_h = bh - 4 * border;
     fillw = inner_w * level / 100;
@@ -939,26 +475,13 @@ static void draw_battery_icon(struct Ui *ui, struct Gfx *g, int x, int y,
         gfx_fill(g, x + 2 * border, y + 2 * border, fillw, inner_h, fill);
 }
 
-/* Shared flat slider: rounded track, blue fill and a rounded-square handle
- * whose side equals the track thickness. */
-static void draw_flat_slider(struct Gfx *g, int x, int y, int w, int th,
-                             int fillw, int knob_x, int u, uint32_t handle)
-{
-    int rad = max_int(4, u * 2);
-
-    gfx_round_rect(g, x, y, w, th, rad, col(g, 31, 45, 61));
-    if (fillw > 0)
-        gfx_round_rect(g, x, y, fillw, th, rad, col(g, 56, 124, 235));
-    gfx_round_rect(g, knob_x, y, th, th, rad, handle);
-}
-
 static void draw_status(struct Ui *ui, struct Gfx *g)
 {
     int u = ui->u;
     int ts = max_int(1, u);
     int th = 16 * ts, ty = (ui->status_h - th) / 2;
-    uint32_t bg = col(g, 10, 15, 22);
-    uint32_t fg = col(g, 220, 228, 236);
+    uint32_t bg = theme_col(g, &fb_theme.bar);
+    uint32_t fg = theme_col(g, &fb_theme.fg);
     int icon_x, icon_y, text_w, btxt_x;
     int time_x, time_w, ip_ts, ip_w, free_x0, free_x1;
     int margin_l = ui->w * ui->status_margin_left / 100;
@@ -969,7 +492,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
 
     gfx_fill(g, 0, 0, ui->w, ui->status_h, bg);
     gfx_fill(g, 0, ui->status_h - max_int(1, u / 2), ui->w,
-             max_int(1, u / 2), col(g, 30, 43, 58));
+             max_int(1, u / 2), theme_col(g, &fb_theme.line));
 
     if (ui->sys.bat.present && ui->sys.bat.percent >= 0) {
         level = ui->sys.bat.percent;
@@ -1018,126 +541,8 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     if (free_x1 > free_x0 && ip_w + 8 * u <= free_x1 - free_x0) {
         gfx_text(g, free_x0 + (free_x1 - free_x0 - ip_w) / 2,
                  (ui->status_h - 16 * ip_ts) / 2, ips, ip_ts,
-                 ui->sys.has_ip ? col(g, 95, 210, 150) :
+                 ui->sys.has_ip ? theme_col(g, &fb_theme.ok) :
                                   col(g, 150, 128, 128));
-    }
-}
-
-static void draw_header(struct Ui *ui, struct Gfx *g, const char *title,
-                        int kb_toggle)
-{
-    int u = ui->u, y0 = ui->status_h, h = ui->header_h;
-    int fs = max_int(1, u);
-    uint32_t fg = col(g, 225, 233, 241);
-    uint32_t accent = col(g, 110, 175, 255);
-    const char *back = "< back";
-    int tw = gfx_text_width(back, fs);
-
-    gfx_fill(g, 0, y0, ui->w, h, col(g, 16, 23, 32));
-    gfx_fill(g, 0, y0 + h - 1, ui->w, 1, col(g, 34, 47, 62));
-
-    ui->back_rect.x = 10 * u;
-    ui->back_rect.y = y0 + 5 * u;
-    ui->back_rect.w = tw + 16 * u;
-    ui->back_rect.h = h - 10 * u;
-    gfx_text(g, ui->back_rect.x + 8 * u, y0 + (h - 16 * fs) / 2, back, fs,
-             ui->active_ctl == CTL_BACK ? accent : fg);
-
-    text_center(g, ui->w / 2, y0 + (h - 16 * u) / 2, title, u, fg);
-
-    ui->kb_toggle_rect.w = 0;
-    ui->kb_toggle_rect.h = 0;
-    if (kb_toggle) {
-        const char *s = ui->kb_visible ? "hide" : "kb";
-        tw = gfx_text_width(s, fs);
-        ui->kb_toggle_rect.x = ui->w - 10 * u - (tw + 16 * u);
-        ui->kb_toggle_rect.y = y0 + 5 * u;
-        ui->kb_toggle_rect.w = tw + 16 * u;
-        ui->kb_toggle_rect.h = h - 10 * u;
-        gfx_text(g, ui->kb_toggle_rect.x + 8 * u, y0 + (h - 16 * fs) / 2, s,
-                 fs, ui->active_ctl == CTL_KBTOGGLE ? accent : fg);
-    }
-}
-
-static const struct KeyDef *kb_row(const struct Ui *ui, int r)
-{
-    const struct KeyDef (*rows)[KB_COLS];
-
-    if (r == 0)
-        return kb_nav;
-    rows = ui->kb_page == 0 ? kb_alpha : kb_symbols;
-    return rows[r - 1];
-}
-
-static void keyboard_layout(struct Ui *ui)
-{
-    int margin = 4 * ui->u;
-    int gap = max_int(2, ui->key_h / 12);
-    int top = ui->h - KB_ROWS * ui->key_h;
-    int usable = ui->w - 2 * margin;
-    int r, c;
-
-    ui->key_count = 0;
-    for (r = 0; r < KB_ROWS; r++) {
-        const struct KeyDef *row = kb_row(ui, r);
-        int sum = 0;
-        double unit, xpos;
-        for (c = 0; c < KB_COLS && row[c].label; c++)
-            sum += row[c].weight;
-        if (sum <= 0)
-            continue;
-        unit = (double)usable * 10.0 / (double)sum;
-        xpos = margin + (usable - sum * unit / 10.0) / 2.0;
-        for (c = 0; c < KB_COLS && row[c].label; c++) {
-            double wk = row[c].weight * unit / 10.0;
-            if (ui->key_count < (int)(sizeof(ui->key_rects) / sizeof(ui->key_rects[0]))) {
-                struct KeyRect *kr = &ui->key_rects[ui->key_count++];
-                kr->def = &row[c];
-                kr->r.x = (int)(xpos + 0.5) + gap / 2;
-                kr->r.y = top + r * ui->key_h + gap / 2;
-                kr->r.w = (int)(wk - gap);
-                kr->r.h = ui->key_h - gap;
-            }
-            xpos += wk;
-        }
-    }
-}
-
-static void draw_keyboard(struct Ui *ui, struct Gfx *g)
-{
-    int top = ui->h - KB_ROWS * ui->key_h;
-    int fs = max_int(1, ui->u);
-    uint32_t bg = col(g, 11, 15, 21);
-    uint32_t normal = col(g, 43, 55, 69);
-    uint32_t special = col(g, 28, 38, 50);
-    uint32_t accent = col(g, 56, 124, 235);
-    uint32_t fg = col(g, 238, 243, 248);
-    uint32_t fg_special = col(g, 184, 199, 216);
-    int i;
-
-    gfx_fill(g, 0, top, ui->w, KB_ROWS * ui->key_h, bg);
-    for (i = 0; i < ui->key_count; i++) {
-        struct KeyRect *kr = &ui->key_rects[i];
-        const struct KeyDef *d = kr->def;
-        int is_special = d->code != K_CHAR || strlen(d->label) > 1;
-        int lit = (ui->active_ctl == CTL_KEY && i == ui->active_key) ||
-                  (d->code == K_SHIFT && ui->shift) ||
-                  (d->code == K_CTRL && ui->ctrl) ||
-                  (d->code == K_ALT && ui->alt);
-        uint32_t kc = lit ? accent : (is_special ? special : normal);
-        uint32_t tc = lit ? fg : (is_special ? fg_special : fg);
-        int tw, tx, ty, use_fs = fs;
-
-        gfx_round_rect(g, kr->r.x, kr->r.y, kr->r.w, kr->r.h,
-                       max_int(3, ui->key_h / 12), kc);
-        if (d->label[0] == ' ' || !d->label[0])
-            continue;
-        while (use_fs > 1 && gfx_text_width(d->label, use_fs) > kr->r.w - 6 * ui->u)
-            use_fs--;
-        tw = gfx_text_width(d->label, use_fs);
-        tx = kr->r.x + (kr->r.w - tw) / 2;
-        ty = kr->r.y + (kr->r.h - 16 * use_fs) / 2;
-        gfx_text(g, tx, ty, d->label, use_fs, tc);
     }
 }
 
@@ -1148,7 +553,7 @@ static void render_lock(struct Ui *ui, struct Gfx *g)
     int time_h, time_w, time_y;
     int track_x, track_w, track_h, track_y, travel, knob_x, fillw, hint_y;
     int i, y0, y1;
-    uint32_t dim = col(g, 176, 192, 208);
+    uint32_t dim = theme_col(g, &fb_theme.dim);
 
     /* dark vertical gradient, a bit deeper than the home screen; only the
      * rows inside the dirty clip need to be repainted */
@@ -1167,7 +572,7 @@ static void render_lock(struct Ui *ui, struct Gfx *g)
     /* Only the big clock in the middle; date and "Locked" are gone. */
     time_y = ui->status_h + (h - ui->status_h - time_h) / 2;
     gfx_text(g, (w - time_w) / 2, time_y, ui->clock, cs,
-             col(g, 235, 242, 248));
+             theme_col(g, &fb_theme.bright));
 
     track_x = w * 8 / 100;
     track_w = w - 2 * track_x;
@@ -1183,23 +588,21 @@ static void render_lock(struct Ui *ui, struct Gfx *g)
     text_center(g, w / 2, hint_y, "Slide right to unlock", u, dim);
 
     fillw = knob_x + track_h - track_x;
-    draw_flat_slider(g, track_x, track_y, track_w, track_h, fillw, knob_x,
-                     u, col(g, 238, 243, 248));
+    ui_kit_slider(g, track_x, track_y, track_w, track_h, fillw, knob_x,
+                     u, theme_col(g, &fb_theme.bright));
 }
 
 static void render_home(struct Ui *ui, struct Gfx *g)
 {
+    const struct HomeApp *apps;
+    int count, i, gy0, gy1;
     int u = ui->u;
-    static const char *const names[] = { "term", "setting", "calib" };
-    int size = 76 * u, gap = 40 * u;
-    int x0 = (ui->w - (3 * size + 2 * gap)) / 2;
-    int y0 = ui->status_h + (ui->h - ui->status_h) / 4;
-    int i, gy0, gy1;
     int rad = 16 * u;
-    uint32_t label = col(g, 226, 234, 242);
-    uint32_t border = col(g, 238, 243, 248);
-    uint32_t colors[] = { col(g, 48, 160, 112), col(g, 66, 122, 208),
-                          col(g, 208, 138, 60) };
+    uint32_t label = theme_col(g, &fb_theme.fg);
+    uint32_t border = theme_col(g, &fb_theme.bright);
+
+    apps = home_apps(&count);
+    home_layout(ui);
 
     gy0 = max_int(ui->status_h, g->clip_y);
     gy1 = min_int(ui->h, g->clip_y + g->clip_h);
@@ -1211,308 +614,21 @@ static void render_home(struct Ui *ui, struct Gfx *g)
         gfx_fill(g, 0, i, ui->w, 1, col(g, r, gg, b));
     }
 
-    for (i = 0; i < 3; i++) {
-        int x = x0 + i * (size + gap);
-        int active = ui->active_ctl == CTL_ICON && ui->active_key == i;
-        ui->icon_rect[i].x = x;
-        ui->icon_rect[i].y = y0;
-        ui->icon_rect[i].w = size;
-        ui->icon_rect[i].h = size + 12 * u + 16 * u;
+    for (i = 0; i < count; i++) {
+        const struct HomeApp *app = &apps[i];
+        const struct Rect *r = &ui->icon_rect[app->id];
+        int active = ui->active_ctl == CTL_ICON &&
+                     ui->active_key == app->id;
         if (active) {
             int b = 3 * u;
-            gfx_round_rect(g, x - b, y0 - b, size + 2 * b, size + 2 * b,
-                           rad + b, border);
+            gfx_round_rect(g, r->x - b, r->y - b, r->w + 2 * b,
+                           r->w + 2 * b, rad + b, border);
         }
-        gfx_round_rect(g, x, y0, size, size, rad, colors[i]);
-        text_center(g, x + size / 2, y0 + size + 12 * u, names[i], u,
-                    active ? border : label);
+        gfx_round_rect(g, r->x, r->y, r->w, r->w, rad,
+                       col(g, app->r, app->g, app->b));
+        text_center(g, r->x + r->w / 2, r->y + r->w + 12 * u, app->label,
+                    u, active ? border : label);
     }
-}
-
-static int term_sb_thumb_h(const struct Ui *ui)
-{
-    int hist = ACTIVE_TAB(ui)->vt.hist_count, rows = ACTIVE_TAB(ui)->vt.rows;
-    int total, th;
-
-    if (hist <= 0 || rows <= 0)
-        return 0;
-    total = hist + rows;
-    th = ui->term_sb_h * rows / total;
-    if (th < max_int(32, 6 * ui->u))
-        th = max_int(32, 6 * ui->u);
-    if (th > ui->term_sb_h)
-        th = ui->term_sb_h;
-    return th;
-}
-
-static int term_sb_thumb_y(const struct Ui *ui, int th)
-{
-    int hist = ACTIVE_TAB(ui)->vt.hist_count;
-    int h = ui->term_sb_h;
-
-    if (hist <= 0 || th <= 0)
-        return ui->term_sb_y;
-    if (ACTIVE_TAB(ui)->hist_view >= hist)
-        return ui->term_sb_y;
-    return ui->term_sb_y + (h - th) * (hist - ACTIVE_TAB(ui)->hist_view) / hist;
-}
-
-static void term_sb_scroll_to(struct Ui *ui, int thumb_y)
-{
-    int hist = ACTIVE_TAB(ui)->vt.hist_count;
-    int th = term_sb_thumb_h(ui);
-    int h = ui->term_sb_h;
-    int span, view;
-
-    if (hist <= 0 || th <= 0 || h <= th)
-        return;
-    span = h - th;
-    if (thumb_y < ui->term_sb_y)
-        thumb_y = ui->term_sb_y;
-    if (thumb_y > ui->term_sb_y + span)
-        thumb_y = ui->term_sb_y + span;
-    view = hist - (thumb_y - ui->term_sb_y) * hist / span;
-    if (view < 0)
-        view = 0;
-    if (view > hist)
-        view = hist;
-    if (view != ACTIVE_TAB(ui)->hist_view) {
-        ACTIVE_TAB(ui)->hist_view = view;
-        cursor_reset(ui);
-        mark_term_scroll(ui);
-    }
-}
-
-static void draw_term_scrollbar(struct Ui *ui, struct Gfx *g)
-{
-    int x = ui->term_sb_x, y = ui->term_sb_y;
-    int w = ui->term_sb_w, h = ui->term_sb_h;
-    int rad, th;
-    uint32_t track = col(g, 31, 45, 61);
-    uint32_t thumb = col(g, 92, 152, 230);
-
-    if (w <= 0 || h <= 0)
-        return;
-    if (ACTIVE_TAB(ui)->hist_view <= 0 && !ui->term_sb_drag)
-        return;
-    rad = w / 2;
-    gfx_round_rect(g, x, y, w, h, rad, track);
-    th = term_sb_thumb_h(ui);
-    if (th > 0)
-        gfx_round_rect(g, x, term_sb_thumb_y(ui, th), w, th, rad, thumb);
-}
-
-static void render_tab_bar(struct Ui *ui, struct Gfx *g)
-{
-    int u = ui->u;
-    int y = ui->status_h + ui->header_h;
-    int h = ui->tab_h;
-    int pad = max_int(4, 2 * u);
-    int add_h, add_w;
-    int count = ui->tab_count;
-    int avail = 0;
-    int tab_w = 0, close_w, tab_fs, desired;
-    int leftpad = 7 * u, gap = max_int(1, u), rightpad = 2 * u;
-    int tab_y, tab_h2, x, i;
-    uint32_t bar_bg = col(g, 20, 28, 38);
-
-    tab_y = y + 2 * u;
-    tab_h2 = h - 4 * u;
-    add_h = tab_h2;
-    add_w = add_h;
-
-    ui->tab_bar_rect.x = 0;
-    ui->tab_bar_rect.y = y;
-    ui->tab_bar_rect.w = ui->w;
-    ui->tab_bar_rect.h = h;
-    gfx_fill(g, 0, y, ui->w, h, bar_bg);
-    gfx_fill(g, 0, y + h - max_int(1, u / 2), ui->w, max_int(1, u / 2),
-             col(g, 34, 47, 62));
-    if (count > 0)
-        avail = ui->w - 2 * pad - add_w - 2 * u;
-    if (avail < count)
-        avail = count;
-    close_w = max_int(32, 16 * u);
-    tab_fs = max_int(1, u - 1);
-    desired = leftpad + gfx_text_width("term 5", tab_fs) + gap +
-              close_w + rightpad;
-    while (tab_fs > 1 && count * desired > avail) {
-        tab_fs--;
-        desired = leftpad + gfx_text_width("term 5", tab_fs) + gap +
-                  close_w + rightpad;
-    }
-    if (count > 0) {
-        tab_w = count * desired <= avail ? desired : avail / count;
-        if (tab_w < 1)
-            tab_w = 1;
-    }
-
-    x = pad;
-    for (i = 0; i < count; i++) {
-        int active = i == ui->active_tab;
-        int selected = ui->active_ctl == CTL_TAB && ui->active_key == i;
-        int close_sel = ui->active_ctl == CTL_TAB_CLOSE && ui->active_key == i;
-        uint32_t bg = selected ? col(g, 56, 124, 235) :
-                      active ? col(g, 40, 53, 68) : col(g, 27, 36, 47);
-        uint32_t fg = (active || selected) ? col(g, 238, 243, 248) :
-                                            col(g, 160, 174, 189);
-        char label[24];
-        int label_x = x + leftpad;
-        int close_x = x + tab_w - rightpad - close_w;
-
-        ui->tab_rect[i].x = x;
-        ui->tab_rect[i].y = tab_y;
-        ui->tab_rect[i].w = tab_w;
-        ui->tab_rect[i].h = tab_h2;
-        ui->tab_close_rect[i].x = close_x;
-        ui->tab_close_rect[i].y = tab_y;
-        ui->tab_close_rect[i].w = close_w;
-        ui->tab_close_rect[i].h = tab_h2;
-        gfx_round_rect(g, x + u, tab_y, tab_w - 2 * u, tab_h2,
-                       max_int(4, 5 * u), bg);
-        if (close_sel) {
-            int hs = min_int(close_w, tab_h2 - 4 * u);
-            gfx_round_rect(g, close_x, tab_y + (tab_h2 - hs) / 2, close_w,
-                           hs, max_int(4, 5 * u), col(g, 56, 124, 235));
-        }
-        snprintf(label, sizeof(label), "term %d", i + 1);
-        gfx_text(g, label_x, tab_y + (tab_h2 - 16 * tab_fs) / 2,
-                 label, tab_fs, fg);
-        text_center(g, close_x + close_w / 2,
-                    tab_y + (tab_h2 - 16 * tab_fs) / 2, "x", tab_fs,
-                    close_sel ? col(g, 255, 255, 255) : fg);
-        x += tab_w;
-    }
-    ui->tab_add_rect.x = ui->w - pad - add_w;
-    ui->tab_add_rect.y = tab_y;
-    ui->tab_add_rect.w = add_w;
-    ui->tab_add_rect.h = add_h;
-    {
-        int disabled = count >= TERM_MAX_TABS;
-        int selected = ui->active_ctl == CTL_TAB_ADD;
-        uint32_t bg = disabled ? col(g, 34, 42, 53) :
-                      selected ? col(g, 72, 146, 250) : col(g, 40, 53, 68);
-        int fs = add_h / 16;
-        if (fs < 1)
-            fs = 1;
-        if (fs > u + 2)
-            fs = u + 2;
-        gfx_round_rect(g, ui->tab_add_rect.x, ui->tab_add_rect.y, add_w,
-                       add_h, max_int(4, 8 * u), bg);
-        text_center(g, ui->tab_add_rect.x + add_w / 2,
-                    ui->tab_add_rect.y + (add_h - 16 * fs) / 2, "+", fs,
-                    disabled ? col(g, 110, 122, 136) :
-                               col(g, 235, 241, 248));
-    }
-}
-
-static void tab_hit(struct Ui *ui, int x, int y, int *ctl, int *key)
-{
-    int i;
-
-    *ctl = CTL_NONE;
-    *key = -1;
-    if (!rect_contains(&ui->tab_bar_rect, x, y))
-        return;
-    for (i = 0; i < ui->tab_count; i++) {
-        if (rect_contains(&ui->tab_close_rect[i], x, y)) {
-            *ctl = CTL_TAB_CLOSE;
-            *key = i;
-            return;
-        }
-    }
-    if (rect_contains(&ui->tab_add_rect, x, y)) {
-        *ctl = CTL_TAB_ADD;
-        return;
-    }
-    for (i = 0; i < ui->tab_count; i++) {
-        if (rect_contains(&ui->tab_rect[i], x, y)) {
-            *ctl = CTL_TAB;
-            *key = i;
-            return;
-        }
-    }
-}
-
-static void render_term(struct Ui *ui, struct Gfx *g)
-{
-    int u = ui->u;
-    char title[32];
-
-    gfx_fill(g, 0, ui->status_h, ui->w, ui->h - ui->status_h,
-             col(g, 16, 20, 24));
-    if (!ACTIVE_TAB(ui)->started)
-        term_ensure(ui);
-    term_sync(ui, 0);
-    if (gfx_intersects(g, 0, ui->status_h, ui->w, ui->header_h)) {
-        if (ACTIVE_TAB(ui)->hist_view > 0)
-            snprintf(title, sizeof(title), "term -%d", ACTIVE_TAB(ui)->hist_view);
-        else
-            snprintf(title, sizeof(title), "term");
-        draw_header(ui, g, title, 1);
-    }
-    render_tab_bar(ui, g);
-    if (gfx_intersects(g, 0, ui->term_text_top, ui->w,
-                       ui->term_text_bottom - ui->term_text_top)) {
-        vt_render(&ACTIVE_TAB(ui)->vt, g, ui->term_x, ui->term_y, ui->term_fs,
-                  ACTIVE_TAB(ui)->hist_view, ui->cursor_on);
-        draw_term_scrollbar(ui, g);
-    }
-    if (ui->kb_visible) {
-        int kb_y = ui->h - KB_ROWS * ui->key_h;
-        if (gfx_intersects(g, 0, kb_y, ui->w, KB_ROWS * ui->key_h)) {
-            keyboard_layout(ui);
-            draw_keyboard(ui, g);
-        }
-    } else {
-        ui->key_count = 0;
-    }
-    (void)u;
-}
-
-static void draw_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
-                        const char *label, int lit)
-{
-    uint32_t bg = lit ? col(g, 56, 124, 235) : col(g, 40, 53, 68);
-    uint32_t fg = col(g, 235, 241, 248);
-    int u = ui->u;
-    int fs = u;
-    int tw = gfx_text_width(label, fs);
-
-    gfx_round_rect(g, r->x, r->y, r->w, r->h, 8 * u, bg);
-    gfx_text(g, r->x + (r->w - tw) / 2, r->y + (r->h - 16 * fs) / 2,
-             label, fs, fg);
-}
-
-static void draw_settings_card(struct Ui *ui, struct Gfx *g,
-                               const struct Rect *r, int active)
-{
-    int rad = max_int(8, 8 * ui->u);
-    int bw = max_int(2, ui->u);
-    uint32_t border = active ? col(g, 56, 124, 235) : col(g, 48, 63, 82);
-    uint32_t bg = col(g, 24, 33, 45);
-
-    gfx_round_rect(g, r->x, r->y, r->w, r->h, rad, border);
-    gfx_round_rect(g, r->x + bw, r->y + bw, r->w - 2 * bw,
-                   r->h - 2 * bw, max_int(4, rad - bw), bg);
-}
-
-static void draw_switch(struct Ui *ui, struct Gfx *g, int sx, int sy,
-                        int sw, int sh, int on)
-{
-    int knob = 16 * ui->u;
-    int rad = max_int(4, 2 * ui->u);
-    int kx;
-
-    if (on) {
-        gfx_round_rect(g, sx, sy, sw, sh, rad, col(g, 56, 124, 235));
-        kx = sx + sw - knob - 2 * ui->u;
-    } else {
-        gfx_round_rect(g, sx, sy, sw, sh, rad, col(g, 45, 59, 76));
-        kx = sx + 2 * ui->u;
-    }
-    gfx_round_rect(g, kx, sy + 2 * ui->u, knob, knob, rad,
-                   on ? col(g, 238, 243, 248) : col(g, 160, 170, 180));
 }
 
 static void draw_settings_row_value(struct Ui *ui, struct Gfx *g,
@@ -1523,13 +639,13 @@ static void draw_settings_row_value(struct Ui *ui, struct Gfx *g,
     int right = card->x + card->w - 10 * u;
     int w = gfx_text_width(text, fs);
     int ty = card->y + (card->h - 16 * fs) / 2;
-    uint32_t dim = col(g, 170, 183, 197);
+    uint32_t dim = theme_col(g, &fb_theme.dim);
 
     if (chevron) {
         int cw = gfx_text_width(">", u);
         int cx = right - cw;
         gfx_text(g, cx, card->y + (card->h - 16 * u) / 2, ">", u,
-                 col(g, 110, 175, 255));
+                 theme_col(g, &fb_theme.accent_hi));
         right = cx - 8 * u;
     }
     if (w + 8 * u < right - (card->x + 10 * u))
@@ -1546,7 +662,7 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
     int fs = max_int(1, u - 1);
     char val[64];
     char btxt[16];
-    uint32_t fg = col(g, 226, 234, 242);
+    uint32_t fg = theme_col(g, &fb_theme.fg);
 
     ui->set_root_display.x = x0;
     ui->set_root_display.y = y;
@@ -1563,7 +679,7 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
     ui->set_root_system.w = w;
     ui->set_root_system.h = card_h;
 
-    draw_settings_card(ui, g, &ui->set_root_display,
+    ui_kit_card(ui, g, &ui->set_root_display,
                        ui->active_ctl == CTL_SET_DISPLAY);
     gfx_text(g, ui->set_root_display.x + 10 * u,
              ui->set_root_display.y + (card_h - 16 * u) / 2,
@@ -1577,7 +693,7 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
              timeout_labels[timeout_index(ui->off_timeout)]);
     draw_settings_row_value(ui, g, &ui->set_root_display, fs, val, 1);
 
-    draw_settings_card(ui, g, &ui->set_root_lock,
+    ui_kit_card(ui, g, &ui->set_root_lock,
                        ui->active_ctl == CTL_LOCKSWITCH);
     gfx_text(g, ui->set_root_lock.x + 10 * u,
              ui->set_root_lock.y + (card_h - 16 * u) / 2,
@@ -1590,10 +706,10 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
         ui->lock_switch_rect.y = sy;
         ui->lock_switch_rect.w = sw;
         ui->lock_switch_rect.h = sh;
-        draw_switch(ui, g, sx, sy, sw, sh, ui->lockscreen_enabled);
+        ui_kit_switch(ui, g, sx, sy, sw, sh, ui->lockscreen_enabled);
     }
 
-    draw_settings_card(ui, g, &ui->set_root_system,
+    ui_kit_card(ui, g, &ui->set_root_system,
                        ui->active_ctl == CTL_SET_SYSTEM);
     gfx_text(g, ui->set_root_system.x + 10 * u,
              ui->set_root_system.y + (card_h - 16 * u) / 2,
@@ -1616,9 +732,9 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     int card_h, cur_idx, seg_gap, seg_w, span, i;
     struct Rect r;
     char val[32];
-    uint32_t fg = col(g, 226, 234, 242);
-    uint32_t dim = col(g, 170, 183, 197);
-    uint32_t accent = col(g, 110, 175, 255);
+    uint32_t fg = theme_col(g, &fb_theme.fg);
+    uint32_t dim = theme_col(g, &fb_theme.dim);
+    uint32_t accent = theme_col(g, &fb_theme.accent_hi);
     int bright_active = ui->active_ctl == CTL_BR_MINUS ||
                         ui->active_ctl == CTL_BR_PLUS ||
                         ui->active_ctl == CTL_SLIDER;
@@ -1630,13 +746,15 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
                         ui->active_ctl == CTL_MARGIN_L_PLUS ||
                         ui->active_ctl == CTL_MARGIN_R_MINUS ||
                         ui->active_ctl == CTL_MARGIN_R_PLUS;
+    int theme_active = ui->active_ctl == CTL_THEME_MINUS ||
+                       ui->active_ctl == CTL_THEME_PLUS;
 
     /* brightness card */
     inner_x = x0 + cp;
     right = x0 + w - cp;
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[0] = r;
-    draw_settings_card(ui, g, &r, bright_active);
+    ui_kit_card(ui, g, &r, bright_active);
     gfx_text(g, inner_x, y + cp, "brightness", u, fg);
     if (avail)
         snprintf(val, sizeof(val), "%d/%d", raw, max);
@@ -1653,9 +771,9 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     ui->br_plus_rect.y = row_y;
     ui->br_plus_rect.w = th;
     ui->br_plus_rect.h = th;
-    draw_button(ui, g, &ui->br_minus_rect, "-",
+    ui_kit_button(ui, g, &ui->br_minus_rect, "-",
                 ui->active_ctl == CTL_BR_MINUS);
-    draw_button(ui, g, &ui->br_plus_rect, "+",
+    ui_kit_button(ui, g, &ui->br_plus_rect, "+",
                 ui->active_ctl == CTL_BR_PLUS);
     track_x0 = inner_x + th + 12 * u;
     track_x1 = right - th - 12 * u;
@@ -1671,11 +789,11 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
         if (max > 1)
             knob_x = track_x0 + (track_w - th) * (raw - 1) / (max - 1);
         fillw = knob_x + th - track_x0;
-        draw_flat_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
-                         u, col(g, 238, 243, 248));
+        ui_kit_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
+                         u, theme_col(g, &fb_theme.bright));
     } else {
         gfx_round_rect(g, track_x0, row_y, track_w, th, max_int(4, 2 * u),
-                       col(g, 31, 45, 61));
+                       theme_col(g, &fb_theme.track));
     }
     y += 68 * u + gap;
 
@@ -1683,7 +801,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     card_h = 68 * u + 8 * u + 16 * ls;
     r.x = x0; r.y = y; r.w = w; r.h = card_h;
     ui->set_card[1] = r;
-    draw_settings_card(ui, g, &r, ui->active_ctl == CTL_TIMEOUT);
+    ui_kit_card(ui, g, &r, ui->active_ctl == CTL_TIMEOUT);
     gfx_text(g, inner_x, y + cp, "screen off", u, fg);
     cur_idx = timeout_index(ui->off_timeout);
     gfx_text(g, right - gfx_text_width(timeout_labels[cur_idx], u),
@@ -1702,8 +820,8 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     ui->timeout_rect.h = th + 8 * u + 16 * ls;
     for (i = 0; i < TIMEOUT_STOPS; i++) {
         int sx = inner_x + i * (seg_w + seg_gap);
-        uint32_t sc = (i == cur_idx) ? col(g, 56, 124, 235) :
-                                      col(g, 45, 59, 76);
+        uint32_t sc = (i == cur_idx) ? theme_col(g, &fb_theme.accent) :
+                                      theme_col(g, &fb_theme.track_off);
         gfx_round_rect(g, sx, row_y, seg_w, th, max_int(4, 2 * u), sc);
         text_center(g, sx + seg_w / 2, row_y + th + 8 * u,
                     timeout_labels[i], ls, i == cur_idx ? fg : dim);
@@ -1713,7 +831,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     /* bar height card */
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[2] = r;
-    draw_settings_card(ui, g, &r, bar_active);
+    ui_kit_card(ui, g, &r, bar_active);
     gfx_text(g, inner_x, y + cp, "bar height", u, fg);
     {
         int pct = ui->bar_height;
@@ -1731,9 +849,9 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     ui->bar_plus_rect.y = row_y;
     ui->bar_plus_rect.w = th;
     ui->bar_plus_rect.h = th;
-    draw_button(ui, g, &ui->bar_minus_rect, "-",
+    ui_kit_button(ui, g, &ui->bar_minus_rect, "-",
                 ui->active_ctl == CTL_BAR_MINUS);
-    draw_button(ui, g, &ui->bar_plus_rect, "+",
+    ui_kit_button(ui, g, &ui->bar_plus_rect, "+",
                 ui->active_ctl == CTL_BAR_PLUS);
     track_x0 = inner_x + th + 12 * u;
     track_x1 = right - th - 12 * u;
@@ -1750,14 +868,14 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
                            (ui->bar_height - BAR_HEIGHT_MIN) /
                            (BAR_HEIGHT_MAX - BAR_HEIGHT_MIN);
     fillw = knob_x + th - track_x0;
-    draw_flat_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
-                     u, col(g, 238, 243, 248));
+    ui_kit_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
+                     u, theme_col(g, &fb_theme.bright));
     y += 68 * u + gap;
 
     /* status bar margin card */
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[3] = r;
-    draw_settings_card(ui, g, &r, margin_active);
+    ui_kit_card(ui, g, &r, margin_active);
     gfx_text(g, inner_x, y + cp, "status margin", u, fg);
     snprintf(val, sizeof(val), "L%d%% R%d%%", ui->status_margin_left,
              ui->status_margin_right);
@@ -1779,13 +897,13 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     ui->margin_right_minus.y = row_y;
     ui->margin_right_minus.w = th;
     ui->margin_right_minus.h = th;
-    draw_button(ui, g, &ui->margin_left_minus, "-",
+    ui_kit_button(ui, g, &ui->margin_left_minus, "-",
                 ui->active_ctl == CTL_MARGIN_L_MINUS);
-    draw_button(ui, g, &ui->margin_left_plus, "+",
+    ui_kit_button(ui, g, &ui->margin_left_plus, "+",
                 ui->active_ctl == CTL_MARGIN_L_PLUS);
-    draw_button(ui, g, &ui->margin_right_minus, "-",
+    ui_kit_button(ui, g, &ui->margin_right_minus, "-",
                 ui->active_ctl == CTL_MARGIN_R_MINUS);
-    draw_button(ui, g, &ui->margin_right_plus, "+",
+    ui_kit_button(ui, g, &ui->margin_right_plus, "+",
                 ui->active_ctl == CTL_MARGIN_R_PLUS);
 
     track_x0 = inner_x + 2 * th + 4 * u + 8 * u;
@@ -1802,7 +920,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     ui->margin_slider_rect.h = th;
     track_w = track_x1 - track_x0;
     gfx_round_rect(g, track_x0, row_y, track_w, th, max_int(4, 2 * u),
-                   col(g, 31, 45, 61));
+                   theme_col(g, &fb_theme.track));
     if (track_w > th) {
         int half = (track_w - th) / 2;
         int lk = track_x0 + half * ui->status_margin_left /
@@ -1813,15 +931,41 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
         int rw = track_x1 - rk;
         if (lw > 0)
             gfx_round_rect(g, track_x0, row_y, lw, th, max_int(4, 2 * u),
-                           col(g, 56, 124, 235));
+                           theme_col(g, &fb_theme.accent));
         if (rw > 0)
             gfx_round_rect(g, rk, row_y, rw, th, max_int(4, 2 * u),
-                           col(g, 56, 124, 235));
+                           theme_col(g, &fb_theme.accent));
         gfx_round_rect(g, lk, row_y, th, th, max_int(4, 2 * u),
-                       col(g, 238, 243, 248));
+                       theme_col(g, &fb_theme.bright));
         gfx_round_rect(g, rk, row_y, th, th, max_int(4, 2 * u),
-                       col(g, 238, 243, 248));
+                       theme_col(g, &fb_theme.bright));
     }
+    y += 68 * u + gap;
+
+    /* accent colour card */
+    r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
+    ui->set_card[4] = r;
+    ui_kit_card(ui, g, &r, theme_active);
+    gfx_text(g, inner_x, y + cp, "accent", u, fg);
+    gfx_text(g, right - gfx_text_width(theme_accent_name(theme_accent_index()), u),
+             y + cp, theme_accent_name(theme_accent_index()), u, accent);
+    row_y = y + cp + 24 * u;
+    ui->theme_minus_rect.x = inner_x;
+    ui->theme_minus_rect.y = row_y;
+    ui->theme_minus_rect.w = th;
+    ui->theme_minus_rect.h = th;
+    ui->theme_plus_rect.x = right - th;
+    ui->theme_plus_rect.y = row_y;
+    ui->theme_plus_rect.w = th;
+    ui->theme_plus_rect.h = th;
+    ui_kit_button(ui, g, &ui->theme_minus_rect, "-",
+                ui->active_ctl == CTL_THEME_MINUS);
+    ui_kit_button(ui, g, &ui->theme_plus_rect, "+",
+                ui->active_ctl == CTL_THEME_PLUS);
+    if (right - th - 12 * u > inner_x + th + 12 * u)
+        gfx_round_rect(g, inner_x + th + 12 * u, row_y,
+                       right - th - inner_x - 2 * th - 24 * u, th,
+                       max_int(4, 8 * u), theme_col(g, &fb_theme.accent));
 }
 
 static int wrapped_line_count(const char *s, int maxw, int scale)
@@ -1881,7 +1025,7 @@ static void render_settings_system(struct Ui *ui, struct Gfx *g)
     int i, n = 0, lines_n = 0, card_h;
     char lines[10][320];
     struct Rect r;
-    uint32_t dim = col(g, 170, 183, 197);
+    uint32_t dim = theme_col(g, &fb_theme.dim);
 
     snprintf(lines[n++], sizeof(lines[0]), "display  %dx%d %dbpp  %.31s",
              ui->hw.fb_w, ui->hw.fb_h, ui->hw.fb_bpp, ui->hw.fb_id);
@@ -1915,7 +1059,7 @@ static void render_settings_system(struct Ui *ui, struct Gfx *g)
         lines_n += wrapped_line_count(lines[i], w - 2 * cp, fs);
     card_h = 2 * cp + lines_n * 20 * fs;
     r.x = x0; r.y = y; r.w = w; r.h = card_h;
-    draw_settings_card(ui, g, &r, 0);
+    ui_kit_card(ui, g, &r, 0);
     y += cp;
     for (i = 0; i < n; i++)
         y = draw_wrapped(g, x0 + cp, y, w - 2 * cp, lines[i], fs, dim);
@@ -1927,36 +1071,14 @@ static void render_settings(struct Ui *ui, struct Gfx *g)
                         ui->settings_page == 2 ? "system" : "setting";
 
     gfx_fill(g, 0, ui->status_h, ui->w, ui->h - ui->status_h,
-             col(g, 18, 25, 34));
-    draw_header(ui, g, title, 0);
+             theme_col(g, &fb_theme.bg));
+    ui_kit_header(ui, g, title, 0);
     if (ui->settings_page == 1)
         render_settings_display(ui, g);
     else if (ui->settings_page == 2)
         render_settings_system(ui, g);
     else
         render_settings_root(ui, g);
-}
-
-static void draw_power_button(struct Ui *ui, struct Gfx *g,
-                              const struct Rect *r, const char *label,
-                              int disabled, int accent, int selected)
-{
-    int bfs = max_int(1, ui->u + (ui->u >= 2 ? 1 : 0));
-    uint32_t bg, fg;
-
-    if (disabled) {
-        bg = col(g, 34, 42, 53);
-        fg = col(g, 115, 126, 139);
-    } else if (selected) {
-        bg = col(g, 72, 146, 250);
-        fg = col(g, 255, 255, 255);
-    } else {
-        bg = accent ? col(g, 56, 124, 235) : col(g, 40, 53, 68);
-        fg = col(g, 235, 241, 248);
-    }
-    gfx_round_rect(g, r->x, r->y, r->w, r->h, max_int(6, 8 * ui->u), bg);
-    text_center(g, r->x + r->w / 2,
-                r->y + (r->h - 16 * bfs) / 2, label, bfs, fg);
 }
 
 static void draw_power_menu(struct Ui *ui, struct Gfx *g)
@@ -1968,7 +1090,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
     int bfs = max_int(1, u + (u >= 2 ? 1 : 0));
     int title_h = 16 * bfs;
     int box_h, x, y, by;
-    uint32_t fg = col(g, 235, 242, 248);
+    uint32_t fg = theme_col(g, &fb_theme.bright);
 
     gfx_fill(g, 0, 0, w, h, col(g, 8, 12, 18));
     if (ui->power_menu == 1) {
@@ -1985,7 +1107,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         ui->pwr_panel.y = y;
         ui->pwr_panel.w = bw;
         ui->pwr_panel.h = box_h;
-        gfx_round_rect(g, x, y, bw, box_h, 8 * u, col(g, 24, 33, 45));
+        gfx_round_rect(g, x, y, bw, box_h, 8 * u, theme_col(g, &fb_theme.panel));
         text_center(g, w / 2, y + pad, "power", bfs, fg);
         by = y + pad + title_h + gap;
         for (i = 0; i < 4; i++) {
@@ -1993,7 +1115,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
             ui->pwr_btn[i].y = by;
             ui->pwr_btn[i].w = bw - 2 * pad;
             ui->pwr_btn[i].h = btn_h;
-            draw_power_button(ui, g, &ui->pwr_btn[i], labels[i],
+            ui_kit_power_button(ui, g, &ui->pwr_btn[i], labels[i],
                               i == 0 && lock_disabled, 0,
                               ui->active_ctl == CTL_PWR_BTN &&
                               ui->active_key == i);
@@ -2010,7 +1132,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         ui->pwr_panel.y = y;
         ui->pwr_panel.w = bw;
         ui->pwr_panel.h = box_h;
-        gfx_round_rect(g, x, y, bw, box_h, 8 * u, col(g, 24, 33, 45));
+        gfx_round_rect(g, x, y, bw, box_h, 8 * u, theme_col(g, &fb_theme.panel));
         text_center(g, w / 2, y + pad, q, bfs, fg);
         by = y + pad + title_h + gap;
         btn_w = (bw - 2 * pad - gap) / 2;
@@ -2022,43 +1144,11 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         ui->pwr_ok.y = by;
         ui->pwr_ok.w = btn_w;
         ui->pwr_ok.h = btn_h;
-        draw_power_button(ui, g, &ui->pwr_cancel, "cancel", 0, 0,
+        ui_kit_power_button(ui, g, &ui->pwr_cancel, "cancel", 0, 0,
                           ui->active_ctl == CTL_PWR_CANCEL);
-        draw_power_button(ui, g, &ui->pwr_ok, "confirm", 0, 1,
+        ui_kit_power_button(ui, g, &ui->pwr_ok, "confirm", 0, 1,
                           ui->active_ctl == CTL_PWR_OK);
     }
-}
-
-static void draw_tab_close_confirm(struct Ui *ui, struct Gfx *g)
-{
-    int u = ui->u, w = ui->w, h = ui->h;
-    int bw = w * 76 / 100;
-    int pad = 16 * u, gap = 10 * u, title_h = 16 * u, btn_h = 24 * u;
-    int box_h = 2 * pad + title_h + gap + btn_h;
-    int x = (w - bw) / 2, y = (h - box_h) / 2, by, btn_w;
-    uint32_t fg = col(g, 235, 242, 248);
-
-    gfx_fill(g, 0, 0, w, h, col(g, 8, 12, 18));
-    ui->tab_confirm_panel.x = x;
-    ui->tab_confirm_panel.y = y;
-    ui->tab_confirm_panel.w = bw;
-    ui->tab_confirm_panel.h = box_h;
-    gfx_round_rect(g, x, y, bw, box_h, 8 * u, col(g, 24, 33, 45));
-    text_center(g, w / 2, y + pad, "close running tab?", u, fg);
-    by = y + pad + title_h + gap;
-    btn_w = (bw - 2 * pad - gap) / 2;
-    ui->tab_confirm_cancel.x = x + pad;
-    ui->tab_confirm_cancel.y = by;
-    ui->tab_confirm_cancel.w = btn_w;
-    ui->tab_confirm_cancel.h = btn_h;
-    ui->tab_confirm_ok.x = x + pad + btn_w + gap;
-    ui->tab_confirm_ok.y = by;
-    ui->tab_confirm_ok.w = btn_w;
-    ui->tab_confirm_ok.h = btn_h;
-    draw_power_button(ui, g, &ui->tab_confirm_cancel, "cancel", 0, 0,
-                      ui->active_ctl == CTL_TAB_CANCEL);
-    draw_power_button(ui, g, &ui->tab_confirm_ok, "close", 0, 1,
-                      ui->active_ctl == CTL_TAB_OK);
 }
 
 void ui_render(struct Ui *ui, struct Gfx *g)
@@ -2066,7 +1156,7 @@ void ui_render(struct Ui *ui, struct Gfx *g)
     if (gfx_intersects(g, 0, ui->status_h, ui->w, ui->h - ui->status_h)) {
         switch (ui->screen) {
         case SCR_TERM:
-            render_term(ui, g);
+            terminal_render(ui, g);
             break;
         case SCR_SETTINGS:
             render_settings(ui, g);
@@ -2085,175 +1175,7 @@ void ui_render(struct Ui *ui, struct Gfx *g)
     if (ui->power_menu)
         draw_power_menu(ui, g);
     if (ui->tab_close_confirm)
-        draw_tab_close_confirm(ui, g);
-}
-
-/* ------------------------------------------------------------------ */
-/* input handling                                                     */
-/* ------------------------------------------------------------------ */
-
-static char shift_char(char c)
-{
-    static const char *from = "1234567890-=[]\\;',./`";
-    static const char *to = "!@#$%^&*()_+{}|:\"<>?~";
-    const char *p = strchr(from, c);
-
-    if (p)
-        return to[p - from]; /* same length for both strings */
-    if (c >= 'a' && c <= 'z')
-        return (char)(c - 'a' + 'A');
-    return c;
-}
-
-static int ctrl_char(char c)
-{
-    if (c >= 'a' && c <= 'z')
-        return c - 'a' + 1;
-    if (c >= 'A' && c <= 'Z')
-        return c - 'A' + 1;
-    switch (c) {
-    case '@': case ' ': return 0;
-    case '[': return 27;
-    case '\\': return 28;
-    case ']': return 29;
-    case '^': return 30;
-    case '_': case '-': return 31;
-    case '?': return 127;
-    default: return -1;
-    }
-}
-
-static void send_bytes(struct Ui *ui, const char *s, size_t n)
-{
-    if (!ACTIVE_TAB(ui)->sh.running)
-        return;
-    shell_write(&ACTIVE_TAB(ui)->sh, s, n);
-}
-
-static void key_press(struct Ui *ui, int idx)
-{
-    const struct KeyDef *d;
-    char ch;
-
-    if (idx < 0 || idx >= ui->key_count)
-        return;
-    d = ui->key_rects[idx].def;
-    switch (d->code) {
-    case K_SHIFT:
-        ui->shift = !ui->shift;
-        return;
-    case K_CTRL:
-        ui->ctrl = !ui->ctrl;
-        return;
-    case K_ALT:
-        ui->alt = !ui->alt;
-        return;
-    case K_PAGE:
-        ui->kb_page = ui->kb_page ? 0 : 1;
-        ui->shift = 0;
-        ui->active_key = -1;
-        return;
-    default:
-        break;
-    }
-
-    ACTIVE_TAB(ui)->hist_view = 0;
-    cursor_reset(ui);
-    if (!ACTIVE_TAB(ui)->sh.running) {
-        if (d->code == K_ENTER)
-            term_restart(ui);
-        ui->shift = 0;
-        ui->ctrl = 0;
-        ui->alt = 0;
-        return;
-    }
-
-    if (ui->alt)
-        send_bytes(ui, "\x1b", 1);
-    switch (d->code) {
-    case K_CHAR:
-        ch = d->label[0];
-        if (ui->shift)
-            ch = shift_char(ch);
-        if (ui->ctrl) {
-            int c = ctrl_char(ch);
-            if (c >= 0)
-                ch = (char)c;
-        }
-        send_bytes(ui, &ch, 1);
-        break;
-    case K_BACKSPACE:
-        send_bytes(ui, "\x7f", 1);
-        break;
-    case K_ENTER:
-        send_bytes(ui, "\r", 1);
-        break;
-    case K_ESC:
-        send_bytes(ui, "\x1b", 1);
-        break;
-    case K_TAB:
-        send_bytes(ui, "\t", 1);
-        break;
-    case K_HOME:
-        send_bytes(ui, "\x1b[H", 3);
-        break;
-    case K_END:
-        send_bytes(ui, "\x1b[F", 3);
-        break;
-    case K_UP:
-        send_bytes(ui, "\x1b[A", 3);
-        break;
-    case K_DOWN:
-        send_bytes(ui, "\x1b[B", 3);
-        break;
-    case K_LEFT:
-        send_bytes(ui, "\x1b[D", 3);
-        break;
-    case K_RIGHT:
-        send_bytes(ui, "\x1b[C", 3);
-        break;
-    case K_F1:
-        send_bytes(ui, "\x1bOP", 3);
-        break;
-    case K_F2:
-        send_bytes(ui, "\x1bOQ", 3);
-        break;
-    case K_F3:
-        send_bytes(ui, "\x1bOR", 3);
-        break;
-    case K_F4:
-        send_bytes(ui, "\x1bOS", 3);
-        break;
-    case K_F5:
-        send_bytes(ui, "\x1b[15~", 5);
-        break;
-    case K_F6:
-        send_bytes(ui, "\x1b[17~", 5);
-        break;
-    case K_F7:
-        send_bytes(ui, "\x1b[18~", 5);
-        break;
-    case K_F8:
-        send_bytes(ui, "\x1b[19~", 5);
-        break;
-    case K_F9:
-        send_bytes(ui, "\x1b[20~", 5);
-        break;
-    case K_F10:
-        send_bytes(ui, "\x1b[21~", 5);
-        break;
-    case K_F11:
-        send_bytes(ui, "\x1b[23~", 5);
-        break;
-    case K_F12:
-        send_bytes(ui, "\x1b[24~", 5);
-        break;
-    default:
-        break;
-    }
-    ui->shift = 0;
-    ui->ctrl = 0;
-    ui->alt = 0;
+        terminal_render_tab_close_confirm(ui, g);
 }
 
 static void set_brightness_raw(struct Ui *ui, int raw)
@@ -2308,7 +1230,7 @@ static void set_bar_height(struct Ui *ui, int percent)
     ui->bar_height = percent;
     bh = max_int(30, ui->h * percent / 100);
     ui->status_h = ui->header_h = ui->tab_h = bh;
-    calc_term_geom(ui);
+    terminal_calc_geom(ui);
     ui_mark_all(ui);
 }
 
@@ -2429,6 +1351,21 @@ static void set_status_margin_from_x(struct Ui *ui, int side, int x)
     set_status_margin_side(ui, side, percent);
 }
 
+static void theme_step(struct Ui *ui, int dir)
+{
+    int idx = theme_accent_index();
+    int next;
+
+    if (idx < 0)
+        next = dir > 0 ? 0 : THEME_ACCENT_COUNT - 1;
+    else
+        next = (idx + dir + THEME_ACCENT_COUNT) % THEME_ACCENT_COUNT;
+    theme_set_accent_index(next);
+    if (ui->persist)
+        config_update_theme_accent(theme_accent_rgb());
+    ui_mark_all(ui);
+}
+
 static void set_timeout_from_x(struct Ui *ui, int x)
 {
     int span = ui->timeout_x1 - ui->timeout_x0;
@@ -2444,33 +1381,6 @@ static void set_timeout_from_x(struct Ui *ui, int x)
     if (idx >= TIMEOUT_STOPS)
         idx = TIMEOUT_STOPS - 1;
     set_off_timeout(ui, timeout_stops[idx]);
-}
-
-static void open_term(struct Ui *ui)
-{
-    ui->screen = SCR_TERM;
-    ui->kb_visible = 1;
-    ui->kb_page = 0;
-    ui->shift = ui->ctrl = ui->alt = 0;
-    ACTIVE_TAB(ui)->hist_view = 0;
-    ui->term_scroll_drag = 0;
-    ui->active_ctl = CTL_NONE;
-    ui->active_key = -1;
-    if (!ACTIVE_TAB(ui)->started)
-        term_ensure(ui);
-    else
-        term_sync(ui, 1);
-    cursor_reset(ui);
-    ui_mark_all(ui);
-}
-
-static void toggle_keyboard(struct Ui *ui)
-{
-    ui->kb_visible = !ui->kb_visible;
-    ui->active_key = -1;
-    ui->term_scroll_drag = 0;
-    term_sync(ui, 1);
-    ui_mark_all(ui);
 }
 
 static void power_menu_select(struct Ui *ui, int x, int y)
@@ -2539,65 +1449,9 @@ static void power_menu_commit(struct Ui *ui)
     ui->active_key = -1;
 }
 
-static void tab_confirm_select(struct Ui *ui, int x, int y)
-{
-    int ctl = CTL_TAB_CANCEL;
-
-    if (rect_contains(&ui->tab_confirm_panel, x, y)) {
-        ctl = CTL_NONE;
-        if (rect_contains(&ui->tab_confirm_cancel, x, y))
-            ctl = CTL_TAB_CANCEL;
-        else if (rect_contains(&ui->tab_confirm_ok, x, y))
-            ctl = CTL_TAB_OK;
-    }
-    if (ctl != ui->active_ctl) {
-        ui->active_ctl = ctl;
-        ui->active_key = -1;
-        ui_mark_all(ui);
-    }
-}
-
-static void tab_confirm_commit(struct Ui *ui)
-{
-    int ctl = ui->active_ctl;
-    int idx = ui->tab_close_index;
-
-    ui->active_ctl = CTL_NONE;
-    ui->active_key = -1;
-    if (ctl == CTL_TAB_OK) {
-        ui->tab_close_confirm = 0;
-        ui->tab_close_index = -1;
-        term_close_tab(ui, idx);
-    } else if (ctl == CTL_TAB_CANCEL) {
-        ui->tab_close_confirm = 0;
-        ui->tab_close_index = -1;
-        ui_mark_all(ui);
-    }
-}
-
-static void tab_close_request(struct Ui *ui, int idx)
-{
-    if (idx < 0 || idx >= ui->tab_count)
-        return;
-    if (term_tab_busy(ui, idx)) {
-        ui->tab_close_confirm = 1;
-        ui->tab_close_index = idx;
-        ui->active_ctl = CTL_NONE;
-        ui->active_key = -1;
-        ui_mark_all(ui);
-        return;
-    }
-    term_close_tab(ui, idx);
-}
-
 static int icon_index_at(struct Ui *ui, int x, int y)
 {
-    int i;
-    for (i = 0; i < 3; i++) {
-        if (rect_contains(&ui->icon_rect[i], x, y))
-            return i;
-    }
-    return -1;
+    return home_hit(ui, x, y);
 }
 
 void ui_touch_down(struct Ui *ui, int x, int y)
@@ -2626,7 +1480,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
             ui->dimmed = 0;
             if (ui->lockscreen_enabled)
                 relock_now(ui);
-            cursor_reset(ui);
+            terminal_cursor_reset(ui);
             ui_mark_all(ui);
             return;
         }
@@ -2651,7 +1505,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         return;
     }
     if (ui->tab_close_confirm) {
-        tab_confirm_select(ui, x, y);
+        terminal_touch_down(ui, x, y);
         return;
     }
     if (rect_contains(&ui->batt_rect, x, y)) {
@@ -2688,61 +1542,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
     }
 
     if (ui->screen == SCR_TERM) {
-        if (rect_contains(&ui->back_rect, x, y)) {
-            ui->active_ctl = CTL_BACK;
-            ui_mark_all(ui);
-            return;
-        }
-        if (rect_contains(&ui->kb_toggle_rect, x, y)) {
-            ui->active_ctl = CTL_KBTOGGLE;
-            ui_mark_all(ui);
-            return;
-        }
-        if (y >= ui->status_h + ui->header_h &&
-            y < ui->status_h + ui->header_h + ui->tab_h) {
-            int ctl, key;
-            tab_hit(ui, x, y, &ctl, &key);
-            if (ctl != CTL_NONE) {
-                ui->active_ctl = ctl;
-                ui->active_key = key;
-                ui_mark_all(ui);
-            }
-            return;
-        }
-        if (ui->kb_visible) {
-            int i;
-            for (i = 0; i < ui->key_count; i++) {
-                if (rect_contains(&ui->key_rects[i].r, x, y)) {
-                    ui->active_ctl = CTL_KEY;
-                    ui->active_key = i;
-                    ui_mark_all(ui);
-                    return;
-                }
-            }
-        }
-        /* Scrollbar only exists after the user has scrolled up. */
-        if (ACTIVE_TAB(ui)->hist_view > 0 && ui->term_sb_w > 0 && ui->term_sb_h > 0 &&
-            x >= ui->term_sb_x - 2 * ui->u &&
-            x <= ui->term_sb_x + ui->term_sb_w + 2 * ui->u &&
-            y >= ui->term_sb_y && y < ui->term_sb_y + ui->term_sb_h) {
-            int th = term_sb_thumb_h(ui);
-            int ty = term_sb_thumb_y(ui, th);
-            ui->active_ctl = CTL_SCROLLBAR;
-            ui->term_sb_drag = 1;
-            if (th > 0 && y >= ty && y < ty + th) {
-                ui->term_sb_grab = y - ty;
-            } else {
-                ui->term_sb_grab = th / 2;
-                term_sb_scroll_to(ui, y - th / 2);
-            }
-            return;
-        }
-        if (y >= ui->term_text_top && y < ui->term_text_bottom) {
-            ui->active_ctl = CTL_SCROLL;
-            ui->term_scroll_drag = 1;
-            ui->term_last_y = y;
-            ui->term_scroll_accum = 0;
-        }
+        terminal_touch_down(ui, x, y);
         return;
     }
 
@@ -2836,6 +1636,16 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         mark_display_card(ui, 3);
         return;
     }
+    if (rect_contains(&ui->theme_minus_rect, x, y)) {
+        ui->active_ctl = CTL_THEME_MINUS;
+        mark_display_card(ui, 4);
+        return;
+    }
+    if (rect_contains(&ui->theme_plus_rect, x, y)) {
+        ui->active_ctl = CTL_THEME_PLUS;
+        mark_display_card(ui, 4);
+        return;
+    }
 }
 
 void ui_touch_move(struct Ui *ui, int x, int y)
@@ -2852,10 +1662,8 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         power_menu_select(ui, x, y);
         return;
     }
-    if (ui->tab_close_confirm) {
-        tab_confirm_select(ui, x, y);
+    if (terminal_touch_move(ui, x, y))
         return;
-    }
     switch (ui->active_ctl) {
     case CTL_LOCK: {
         int th = ui->lock_track_h;
@@ -2887,49 +1695,6 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         if (ui->screen == SCR_SETTINGS)
             set_timeout_from_x(ui, x);
         return;
-    case CTL_SCROLLBAR:
-        term_sb_scroll_to(ui, y - ui->term_sb_grab);
-        return;
-    case CTL_SCROLL: {
-        int line = 16 * ui->term_fs;
-        int delta = y - ui->term_last_y;
-        int old_view = ACTIVE_TAB(ui)->hist_view;
-
-        ui->term_last_y = y;
-        ui->term_scroll_accum += delta;
-        while (ui->term_scroll_accum >= line &&
-               ACTIVE_TAB(ui)->hist_view < ACTIVE_TAB(ui)->vt.hist_count) {
-            ACTIVE_TAB(ui)->hist_view++;
-            ui->term_scroll_accum -= line;
-        }
-        while (ui->term_scroll_accum <= -line && ACTIVE_TAB(ui)->hist_view > 0) {
-            ACTIVE_TAB(ui)->hist_view--;
-            ui->term_scroll_accum += line;
-        }
-        if (ui->term_scroll_accum > line)
-            ui->term_scroll_accum = line;
-        if (ui->term_scroll_accum < -line)
-            ui->term_scroll_accum = -line;
-        if (ACTIVE_TAB(ui)->hist_view != old_view) {
-            cursor_reset(ui);
-            mark_term_scroll(ui);
-        }
-        return;
-    }
-    case CTL_KEY: {
-        int i, key = -1;
-        for (i = 0; i < ui->key_count; i++) {
-            if (rect_contains(&ui->key_rects[i].r, x, y)) {
-                key = i;
-                break;
-            }
-        }
-        if (key != ui->active_key) {
-            ui->active_key = key;
-            ui_mark_all(ui);
-        }
-        return;
-    }
     case CTL_ICON: {
         int old = ui->active_key;
         int i = icon_index_at(ui, x, y);
@@ -2942,12 +1707,6 @@ void ui_touch_move(struct Ui *ui, int x, int y)
     }
     case CTL_BACK:
         if (!rect_contains(&ui->back_rect, x, y)) {
-            ui->active_ctl = CTL_NONE;
-            ui_mark_all(ui);
-        }
-        return;
-    case CTL_KBTOGGLE:
-        if (!rect_contains(&ui->kb_toggle_rect, x, y)) {
             ui->active_ctl = CTL_NONE;
             ui_mark_all(ui);
         }
@@ -3011,6 +1770,19 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
             set_status_margin_from_x(ui, ui->margin_drag_side, x);
         return;
+    case CTL_THEME_MINUS:
+    case CTL_THEME_PLUS: {
+        int ctl = CTL_NONE;
+        if (rect_contains(&ui->theme_minus_rect, x, y))
+            ctl = CTL_THEME_MINUS;
+        else if (rect_contains(&ui->theme_plus_rect, x, y))
+            ctl = CTL_THEME_PLUS;
+        if (ctl != ui->active_ctl) {
+            ui->active_ctl = ctl;
+            mark_display_card(ui, 4);
+        }
+        return;
+    }
     case CTL_BAR_SLIDER:
         if (ui->screen == SCR_SETTINGS)
             set_bar_height_from_x(ui, x);
@@ -3025,18 +1797,6 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         if (ctl != ui->active_ctl) {
             ui->active_ctl = ctl;
             mark_display_card(ui, 2);
-        }
-        return;
-    }
-    case CTL_TAB:
-    case CTL_TAB_CLOSE:
-    case CTL_TAB_ADD: {
-        int ctl, key;
-        tab_hit(ui, x, y, &ctl, &key);
-        if (ctl != ui->active_ctl || key != ui->active_key) {
-            ui->active_ctl = ctl;
-            ui->active_key = key;
-            ui_mark_all(ui);
         }
         return;
     }
@@ -3064,10 +1824,8 @@ void ui_touch_up(struct Ui *ui, int x, int y)
         power_menu_commit(ui);
         return;
     }
-    if (ui->tab_close_confirm) {
-        tab_confirm_commit(ui);
+    if (terminal_touch_up(ui, x, y))
         return;
-    }
     switch (ctl) {
     case CTL_LOCK:
         if (ui->screen == SCR_LOCK && ui->lock_drag) {
@@ -3081,16 +1839,9 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             ui->lock_progress = 0;
         }
         break;
-    case CTL_KEY:
-        if (key >= 0)
-            key_press(ui, key);
-        ui->active_ctl = CTL_NONE;
-        ui->active_key = -1;
-        ui_mark_all(ui);
-        return;
     case CTL_ICON:
         if (key == 0) {
-            open_term(ui);
+            terminal_open(ui);
         } else if (key == 1) {
             ui->screen = SCR_SETTINGS;
             ui->settings_page = 0;
@@ -3120,9 +1871,6 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             ui->settings_page = 2;
             ui_mark_all(ui);
         }
-        break;
-    case CTL_KBTOGGLE:
-        toggle_keyboard(ui);
         break;
     case CTL_BR_MINUS:
         if (ui->sys.bright.available) {
@@ -3233,23 +1981,13 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             mark_display_card(ui, 3);
         }
         break;
-    case CTL_SCROLL:
+    case CTL_THEME_MINUS:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
+            theme_step(ui, -1);
         break;
-    case CTL_SCROLLBAR:
-        ui->term_sb_drag = 0;
-        mark_term_scroll(ui);
-        break;
-    case CTL_TAB:
-        if (key >= 0)
-            term_activate_tab(ui, key);
-        break;
-    case CTL_TAB_CLOSE:
-        if (key >= 0)
-            tab_close_request(ui, key);
-        break;
-    case CTL_TAB_ADD:
-        if (ui->tab_count < TERM_MAX_TABS)
-            term_add_tab(ui);
+    case CTL_THEME_PLUS:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
+            theme_step(ui, 1);
         break;
     default:
         break;

@@ -12,30 +12,45 @@ fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或�
 
 ## 构建
 
-需要 `aarch64-linux-gnu-gcc`。默认构建 glibc 静态版：
+需要 `aarch64-linux-gnu-gcc`；`menuconfig` 还需要 Python 3 的 curses（标准库）。
+项目用根目录的 `.config` 描述构建：默认 **musl + 静态链接**。
 
 ```sh
-make                 # ./fbdesk，约 1 MiB
-make musl            # ./fbdesk，约 258 KiB（更小，推荐）
+make menuconfig      # libc / static / apps / 编译期默认设置
+make                 # 按 .config 生成 ./fbdesk（默认约 258 KiB）
+make musl            # 强制静态 musl 构建
 make sim             # x86 模拟器 ./sim（需要 host cc）
 make test            # 触摸映射/protocol A/B + 终端解析器单元测试
 ./fbdesk --scan-input   # 在目标机上列出所有 input event 节点（诊断）
 ```
 
-仓库里预编译的 `fbdesk` 是 `make musl` 生成的版本。`make musl` 会把
-Debian 的 arm64 `musl`/`musl-dev` 两个 `.deb` 下载到 `.musl-cache` 并解压到
-`.musl-sysroot`，不需要 root，也不会安装到系统。默认镜像源是
-`mirrors.sustech.edu.cn`，可用环境变量覆盖：
+`make menuconfig` 的顶层项目：
+
+- `configs`：写入二进制默认值的设置（熄屏时间、锁屏、栏高、状态栏边距和默认强调色）。
+- `apps`：终端和键盘的编译开关；终端关闭后主页不再出现 `term` 图标，键盘关闭后终端仍保留但没有屏幕键盘。
+- `libc`：`glibc` / `musl` 二选一，默认 `musl`。
+- `static`：是否静态链接。
+- `save and exit`。
+
+`.config` 同时被 Makefile 使用，并生成 `src/build_config.h`。仓库里预编译的
+`fbdesk` 按默认 `.config`（musl 静态）构建。musl 构建会把 Debian 的 arm64
+`musl`/`musl-dev` 两个 `.deb` 下载到 `.musl-cache` 并解压到 `.musl-sysroot`，
+不需要 root，也不会安装到系统；默认镜像源是 `mirrors.sustech.edu.cn`，可用
+环境变量覆盖：
 
 ```sh
 DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ```
+
+关闭 `static` 会生成动态链接的可执行文件：glibc 动态版依赖目标机的 glibc
+和动态加载器，musl 动态版依赖目标机的 `/lib/ld-musl-aarch64.so.1`。
 
 ## 效果图
 
 ![lock](docs/screenshots/lock.png)
 ![home](docs/screenshots/home.png)
 ![home pressed](docs/screenshots/home-pressed.png)
+![home landscape](docs/screenshots/home-landscape.png)
 ![term](docs/screenshots/term.png)
 ![term symbols](docs/screenshots/term-symbols.png)
 ![term tabs](docs/screenshots/term-tabs.png)
@@ -108,10 +123,11 @@ Linux framebuffer 的输出。）
 - 熄屏省电：熄屏后停止 framebuffer 绘制、光标闪烁、网络/电池刷新和 pty
   读取，主循环 poll 间隔为 1 秒；程序持有 `fbdesk` wake_lock，因此系统
   不会真正进入深度 suspend。
-- 主页三个圆角方块图标：绿色 `term`、蓝色 `setting`、橙色 `calib`。
-  按下/按住时用白色外描边高亮，松手确定；滑到另一个图标再松手会改选。
-  按下态只重绘受影响的图标区域，主页渐变只绘制 clip 内的行，不增加常驻
-  定时器或全屏刷新。
+- 主页图标由应用注册表生成：竖屏固定 3 列，横屏固定 4 列；最后一行从左
+  向右排列，不为不满的最后一行单独居中。禁用的 app 不进入注册表，剩余图标
+  按顺序前移；键盘是输入组件，不占桌面图标。按下/按住时用白色外描边高亮，
+  松手确定；滑到另一个图标再松手会改选。按下态只重绘受影响的图标区域，
+  主页渐变只绘制 clip 内的行，不增加常驻定时器或全屏刷新。
 - 字体与缩放：状态栏字号为 `u`（1080 宽下 3 倍，约 48px 高），与应用
   标题栏、键盘键帽、设置页标签和 `system` 诊断信息一致；终端正文使用
   `u-1`，保留更多显示行数。设置页过长的诊断行按空格自动换行。
@@ -123,6 +139,8 @@ Linux framebuffer 的输出。）
     对齐；符号行保留 `?`；底行是 `ctrl`、`abc`、`alt`、空格、`enter`；
   - `alt` 是粘滞键，和 Shift/Ctrl 一样按一次作用于下一个键；会先发送
     ESC 前缀。`f1`~`f12` 发送标准 xterm 序列（F1-F4 为 ESC O P/Q/R/S）。
+  - 屏幕键盘在 `keyboard.c` 中独立实现，终端通过回调接收按键字节，键盘本身
+    不直接依赖 pty；可在 `make menuconfig` 的 apps 中单独关闭。
 - 滑块：锁屏和设置亮度共用一个扁平外观：圆角长条 + 与条同高的圆角方形
   滑块头；锁屏滑块头在左边，设置亮度滑块头随亮度移动。亮度两个按钮为
   正方形，边长等于滑块厚度（`24*u`），每按一次亮度原始值变化 1。锁屏
@@ -147,12 +165,13 @@ Linux framebuffer 的输出。）
   - `off_timeout`：熄屏时间秒数（0 表示永不）；
   - `lock_screen`：是否启用锁屏页（1 启用，0 关闭）；
   - `bar_height`：顶部栏高度百分比（4–10）；
-  - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）。
+  - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）；
+  - `theme_accent`：强调色（`0xRRGGBB`，也可写 `#RRGGBB`）。
   设置里改亮度、熄屏时间、栏高或状态栏边距、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
-- UI 缩放基准 `u` 使用四舍五入，并保证主页三个图标不超宽：校准后的可用
-  区域往往只比整屏窄几个像素，可以按 3 倍渲染。重新执行自身时使用真实
-  文件名，进程名保持 `fbdesk`，`killall fbdesk` 可以清理干净。
+- UI 缩放基准 `u` 使用四舍五入：校准后的可用区域往往只比整屏窄几个像素，
+  仍按同一档字号渲染。主页按竖屏 3 列、横屏 4 列的自适应网格布局，必要时
+  缩小图标边长；进程名保持 `fbdesk`，`killall fbdesk` 可以清理干净。
 - 触摸区域校准：点主页的 `calib`，程序会以**整块物理屏幕**进入校准界面，
   提示画一个大的“十”：
   - 先从左边缘横拖到右边缘，松手；
@@ -198,8 +217,10 @@ Linux framebuffer 的输出。）
 - 设置：
   - 第一层是三个带边框的卡片：`display`、`lock screen`（整行开关）和
     `system`；`display`/`system` 进入第二层，左上角 `< back` 逐级返回。
-  - `display` 页把亮度、`screen off`、`bar height`、`status margin` 分成
-    四张独立的带边框卡片。
+  - `display` 页把亮度、`screen off`、`bar height`、`status margin` 和
+    `accent` 分成五张独立的带边框卡片。`accent` 可在 blue、green、violet、
+    amber 间切换，结果写入 `theme_accent`；配置文件也可用 `0xRRGGBB`
+    （或 `#RRGGBB`）指定自定义强调色。
   - `system` 页把显示、触摸、电池、背光、网络等诊断信息放进一张带边框
     卡片。
   - 亮度 `-` / `+` 按原始值 1 步进，滑块可拖动；最小保留 1，避免纯触摸
@@ -207,10 +228,12 @@ Linux framebuffer 的输出。）
   - `bar height` 同样带 `-`/`+` 和滑块，控制三条顶部栏共用的高度。
   - `status margin` 使用左右各一组 `-`/`+` 和带两个手柄的滑块；按下位置
     离哪一侧更近就调整哪一侧的边距。
+  - 公共控件（标题栏、卡片、按钮、开关、滑块、菜单按钮）在 `ui_kit.c`
+    中实现，统一从 `theme.c` 的 `fb_theme` 调色板取色，供后续 app 复用。
 - 默认写 `/sys/power/wake_lock` 防止 Android 在桌面上时自动灭屏，
   `--no-wake-lock` 可关闭。
 - 静态链接、无运行时依赖。musl arm64 版本约 258 KiB；glibc 静态版本
-  约 1 MiB。
+  约 1 MiB；也可以在 `menuconfig` 中关闭 `static` 生成动态链接版。
 
 ## 运行
 
@@ -357,20 +380,27 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
 src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、可用区域
 src/calib.c      整屏“十”字触摸校准界面
-src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right）
+src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right / theme_accent）
 src/gfx.c        矩形/圆角/8x16 位图文字绘制（支持 clip 和原点偏移）
 src/font8x16.h   8x16 VGA 位图字体（来源见文件头）
 src/input.c      evdev 触摸屏扫描、protocol A/B 解析、坐标自动映射
 src/vt.c         终端屏幕、回滚历史、VT100/xterm 解析与渲染
 src/pty.c        pty + shell 子进程、窗口大小、信号清理
-src/ui.c         主页/设置/终端界面、屏幕键盘、状态栏、触摸逻辑
+src/ui.c         主页/设置/锁屏/状态栏/电源菜单与触摸分发
+src/home.c       主页 app 注册表和自适应网格布局
+src/terminal.c   终端标签、pty、VT 渲染、滚动和终端触摸
+src/keyboard.c   独立屏幕键盘模块（不直接依赖 pty）
+src/theme.c      主题调色板（`fb_theme`）和强调色预设
+src/ui_kit.c     公共控件（标题栏、卡片、按钮、开关、滑块）
 src/sysinfo.c    亮度、电池、IPv4 自动发现
 tools/sim.c      x86 模拟器：脚本驱动真实 UI，输出 PPM
 tools/ppm2png.py 无 Pillow 的 PPM→PNG 转换
 tests/test_input.c 触摸映射和 protocol A/B 单元测试
 tests/test_vt.c  终端解析、回滚和 resize 单元测试
 tests/test_calib.c 校准配置与画“十”检测单元测试
-scripts/build-musl.sh  使用 Debian arm64 musl 包构建更小静态二进制
+scripts/build-musl.sh  使用 Debian arm64 musl 包构建二进制
+scripts/menuconfig.py  交互式构建配置（`make menuconfig`）
+scripts/gen_build_config.py  由 `.config` 生成 `src/build_config.h`
 ```
 
 ## 许可

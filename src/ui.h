@@ -61,7 +61,9 @@ enum UiControl {
     CTL_MARGIN_L_MINUS,
     CTL_MARGIN_L_PLUS,
     CTL_MARGIN_R_MINUS,
-    CTL_MARGIN_R_PLUS
+    CTL_MARGIN_R_PLUS,
+    CTL_THEME_MINUS,
+    CTL_THEME_PLUS
 };
 
 struct KeyDef {
@@ -146,13 +148,14 @@ struct Ui {
     struct Rect margin_slider_rect;
     struct Rect margin_left_minus, margin_left_plus;
     struct Rect margin_right_minus, margin_right_plus;
+    struct Rect theme_minus_rect, theme_plus_rect;
     int margin_slider_x0, margin_slider_x1;
     struct Rect timeout_rect;
     struct Rect batt_rect;
     struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
     struct Rect lock_switch_rect;
     struct Rect set_root_display, set_root_lock, set_root_system;
-    struct Rect set_card[4];  /* display page: brightness, timeout, bar, margin */
+    struct Rect set_card[5];  /* display: brightness, timeout, bar, margin, accent */
     int slider_x0, slider_x1;
     int timeout_x0, timeout_x1, timeout_y, timeout_h;
     int term_text_top, term_text_bottom;

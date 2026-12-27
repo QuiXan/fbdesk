@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "calib.h"
+#include "theme.h"
 #include "fbdev.h"
 #include "input.h"
 
@@ -60,11 +61,11 @@ static void calib_render(struct FbDev *fb, const struct CalState *st)
     int ts, bs, y, i;
     char buf[160];
     uint32_t bg = col(g, 9, 13, 20);
-    uint32_t fg = col(g, 226, 234, 242);
-    uint32_t dim = col(g, 162, 178, 195);
-    uint32_t green = col(g, 92, 210, 150);
-    uint32_t amber = col(g, 235, 190, 90);
-    uint32_t accent = col(g, 95, 165, 240);
+    uint32_t fg = theme_col(g, &fb_theme.fg);
+    uint32_t dim = theme_col(g, &fb_theme.dim);
+    uint32_t green = theme_col(g, &fb_theme.ok);
+    uint32_t amber = theme_col(g, &fb_theme.warn);
+    uint32_t accent = theme_col(g, &fb_theme.accent);
     static const char *const lines[] = {
         "Draw a large + on the touchscreen.",
         "1) horizontal stroke: left edge to right edge",

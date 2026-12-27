@@ -3,7 +3,9 @@
 #include "fbdev.h"
 #include "input.h"
 #include "sysinfo.h"
+#include "theme.h"
 #include "ui.h"
+#include "build_config.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -17,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.22"
+#define FBDESK_VERSION "0.23"
 
 static volatile sig_atomic_t g_stop;
 
@@ -315,8 +317,12 @@ int main(int argc, char **argv)
     ui.persist = 1;
     if (cfg.has_lock_screen)
         ui.lockscreen_enabled = cfg.lock_screen ? 1 : 0;
+    else
+        ui.lockscreen_enabled = CONFIG_DEFAULT_LOCK_SCREEN ? 1 : 0;
     if (cfg.has_bar_height)
         ui_set_bar_height(&ui, cfg.bar_height);
+    else
+        ui_set_bar_height(&ui, CONFIG_DEFAULT_BAR_HEIGHT);
     if (cfg.has_status_margin_left) {
         int margin = cfg.status_margin_left;
         if (margin < STATUS_MARGIN_MIN)
@@ -324,6 +330,8 @@ int main(int argc, char **argv)
         if (margin > STATUS_MARGIN_MAX)
             margin = STATUS_MARGIN_MAX;
         ui.status_margin_left = margin;
+    } else {
+        ui.status_margin_left = CONFIG_DEFAULT_STATUS_MARGIN_LEFT;
     }
     if (cfg.has_status_margin_right) {
         int margin = cfg.status_margin_right;
@@ -332,7 +340,11 @@ int main(int argc, char **argv)
         if (margin > STATUS_MARGIN_MAX)
             margin = STATUS_MARGIN_MAX;
         ui.status_margin_right = margin;
+    } else {
+        ui.status_margin_right = CONFIG_DEFAULT_STATUS_MARGIN_RIGHT;
     }
+    if (cfg.has_theme_accent)
+        theme_set_accent_rgb(cfg.theme_accent);
     if (no_lock || !ui.lockscreen_enabled)
         ui.screen = SCR_HOME;
     if (cfg.has_brightness && cfg.brightness >= 1 &&
@@ -347,6 +359,8 @@ int main(int argc, char **argv)
         if (t == 0 || t == 30 || t == 60 || t == 180 || t == 300 ||
             t == 600 || t == 1800)
             ui.off_timeout = t;
+    } else {
+        ui.off_timeout = CONFIG_DEFAULT_OFF_TIMEOUT;
     }
     if (brightness >= 0)
         sysinfo_set_brightness(&ui.sys, brightness);
@@ -391,7 +405,6 @@ desktop_loop:
         struct pollfd pfd[1 + TERM_MAX_TABS];
         int nfds = 1;
         int pr;
-        int tab_map[TERM_MAX_TABS];
         int tab_poll = 0;
         int ti;
         time_t now;
@@ -428,7 +441,7 @@ desktop_loop:
                 pfd[nfds].fd = fd;
                 pfd[nfds].events = POLLIN;
                 pfd[nfds].revents = 0;
-                tab_map[tab_poll++] = ti;
+                tab_poll++;
                 nfds++;
             }
         }

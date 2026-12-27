@@ -142,6 +142,22 @@ static int load_file(const char *path, struct FbdeskConfig *cfg)
                 cfg->has_status_margin_right = 1;
                 found = 1;
             }
+        } else if (strncmp(p, "theme_accent", 12) == 0) {
+            char *end = NULL;
+            unsigned long v;
+            p += 12;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '=') p++;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '#')
+                v = strtoul(p + 1, &end, 16);
+            else
+                v = strtoul(p, &end, 0);
+            if (end != p) {
+                cfg->theme_accent = (unsigned int)(v & 0xffffffu);
+                cfg->has_theme_accent = 1;
+                found = 1;
+            }
         }
     }
     fclose(f);
@@ -201,6 +217,8 @@ int config_save(const struct FbdeskConfig *cfg)
             fprintf(f, "status_margin_left=%d\n", cfg->status_margin_left);
         if (cfg->has_status_margin_right)
             fprintf(f, "status_margin_right=%d\n", cfg->status_margin_right);
+        if (cfg->has_theme_accent)
+            fprintf(f, "theme_accent=0x%06x\n", cfg->theme_accent);
         if (fclose(f) == 0)
             return 0;
     }
@@ -257,6 +275,15 @@ int config_update_status_margins(int left, int right)
     c.status_margin_left = left;
     c.has_status_margin_right = 1;
     c.status_margin_right = right;
+    return config_save(&c);
+}
+
+int config_update_theme_accent(unsigned int rgb)
+{
+    struct FbdeskConfig c;
+    config_load(&c);
+    c.has_theme_accent = 1;
+    c.theme_accent = rgb & 0xffffffu;
     return config_save(&c);
 }
 
