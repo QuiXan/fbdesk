@@ -101,6 +101,12 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 - 背光保护：熄屏会把背光写成 0、预熄屏会写约 10%。正常退出会恢复熄屏前
   亮度；下次启动若发现背光为 0 会自动设为 60%（`--brightness` 可覆盖），
   避免“程序在跑但屏幕全黑”。
+- 显示管线停用：熄屏时除关背光外，还会对 `/dev/fb0` 执行 `FBIOBLANK`
+  的 `FB_BLANK_POWERDOWN`，不只是把背光调暗；唤醒时 `FB_BLANK_UNBLANK`
+  并全量重绘。华为 Kirin710 的 `hisi_fb` 实现了 `fb_blank`；Hermes 实际
+  使用的 MTK `mt6795/videox/mtkfb.c` 没有 `fb_blank`，但提供
+  `MTKFB_POWEROFF` / `MTKFB_POWERON` 私有 ioctl，fbdesk 会在
+  `FBIOBLANK` 返回 `EINVAL` 时自动回退到它。两者都失败时才退回纯背光方案。
 - 顶部状态栏：桌面/终端/设置页显示时间（带秒）、IP 和电池；**锁屏时**
   只保留电池，时间和 IP 隐藏。状态栏、应用标题栏和终端标签栏共用同一高度
   （默认屏幕高度的 7%，可在设置页调整）。电池从
@@ -408,7 +414,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 
 ```text
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
-src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、可用区域
+src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、FBIOBLANK/MTK 电源 ioctl
 src/calib.c      整屏“十”字触摸校准界面
 src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right / theme_accent / wifi_backend / language）
 src/gfx.c        矩形/圆角、UTF-8 文字、8x16/16x16 位图绘制（支持 clip）

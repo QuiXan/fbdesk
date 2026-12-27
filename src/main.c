@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.27"
+#define FBDESK_VERSION "0.28"
 
 static volatile sig_atomic_t g_stop;
 
@@ -416,6 +416,13 @@ desktop_loop:
         int ti;
         time_t now;
 
+        if (!fb.blank_failed && fb.blanked != (ui.screen_off ? 1 : 0)) {
+            if (fbdev_blank(&fb, ui.screen_off) != 0) {
+                fprintf(stderr, "fbdesk: FBIOBLANK %s failed: %s\n",
+                        ui.screen_off ? "powerdown" : "unblank",
+                        strerror(errno));
+            }
+        }
         if (ui.dirty_valid && !ui.screen_off) {
             long long t = mono_ms();
             /* Coalesce touch-move storms and cap redraws at ~60 fps.  Only

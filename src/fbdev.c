@@ -11,6 +11,17 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+/* MTK's actual Hermes fbdev driver (mt6795/videox/mtkfb.c) does not
+ * implement fb_blank, but exposes these private power ioctls. */
+#ifndef MTKFB_POWERON
+#define MTKFB_POWERON  _IO('O', 12)
+#endif
+#ifndef MTKFB_POWEROFF
+#define MTKFB_POWEROFF _IO('O', 13)
+#endif
+
+static int mtkfb_power_ioctl(int fd, int blank);
+
 static int try_open(struct FbDev *fb, const char *path, char *err, size_t errlen)
 {
     struct fb_var_screeninfo var;
@@ -111,7 +122,9 @@ static int try_open(struct FbDev *fb, const char *path, char *err, size_t errlen
      * Hisilicon DSS needs this first pan even after every later write to
      * the mmap'ed memory is scanned out live.  Errors are harmless on
      * drivers that do not implement these ioctls. */
-    ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
+    if (ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK) != 0 &&
+        strstr(fix.id, "mtk"))
+        (void)mtkfb_power_ioctl(fd, 0);
     var.xoffset = 0;
     var.yoffset = 0;
     ioctl(fd, FBIOPAN_DISPLAY, &var);
@@ -215,6 +228,51 @@ void fbdev_present(struct FbDev *fb)
     fbdev_present_rect(fb, 0, 0, fb->gfx.w, fb->gfx.h);
 }
 
+static int mtkfb_power_ioctl(int fd, int blank)
+{
+    return ioctl(fd, blank ? MTKFB_POWEROFF : MTKFB_POWERON, 0);
+}
+
+int fbdev_blank(struct FbDev *fb, int blank)
+{
+    int mode;
+
+    blank = blank ? 1 : 0;
+    if (fb->fd < 0)
+        return -1;
+    if (fb->blanked == blank)
+        return 0;
+    if (fb->blank_failed)
+        return -1;
+    mode = blank ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK;
+    if (fb->blank_kind == 0) {
+        if (ioctl(fb->fd, FBIOBLANK, mode) == 0) {
+            fb->blank_kind = 1;
+        } else if (strstr(fb->id, "mtk") &&
+                   mtkfb_power_ioctl(fb->fd, blank) == 0) {
+            fb->blank_kind = 2;
+        } else {
+            fb->blank_failed = 1;
+            return -1;
+        }
+    } else if (fb->blank_kind == 1) {
+        if (ioctl(fb->fd, FBIOBLANK, mode) != 0) {
+            fb->blank_failed = 1;
+            return -1;
+        }
+    } else if (fb->blank_kind == 2) {
+        if (mtkfb_power_ioctl(fb->fd, blank) != 0) {
+            fb->blank_failed = 1;
+            return -1;
+        }
+    } else {
+        fb->blank_failed = 1;
+        return -1;
+    }
+    fb->blanked = blank;
+    return 0;
+}
+
 void fbdev_clear(struct FbDev *fb)
 {
     uint32_t black;
@@ -245,6 +303,8 @@ void fbdev_clear(struct FbDev *fb)
 
 void fbdev_close(struct FbDev *fb)
 {
+    if (fb->fd >= 0 && fb->blanked)
+        (void)fbdev_blank(fb, 0);
     free(fb->gfx.pixels);
     if (fb->map && fb->map != MAP_FAILED)
         munmap(fb->map, fb->maplen);

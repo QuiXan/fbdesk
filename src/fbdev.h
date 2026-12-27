@@ -18,6 +18,9 @@ struct FbDev {
     int line_length;
     struct fb_var_screeninfo var;
     int pan_each;            /* vendor drivers (MTK) need a pan per update */
+    int blanked;
+    int blank_failed;
+    int blank_kind;          /* 0=unknown, 1=FBIOBLANK, 2=MTKFB_POWER* */
     int phys_w, phys_h;      /* full panel, while gfx.w/h is the usable area */
 };
 
@@ -27,6 +30,8 @@ void fbdev_set_area(struct FbDev *fb, int x, int y, int w, int h);
 void fbdev_present(struct FbDev *fb);
 void fbdev_present_rect(struct FbDev *fb, int x, int y, int w, int h);
 void fbdev_clear(struct FbDev *fb);
+/* FBIOBLANK: stop/restart the display pipeline (not just the backlight). */
+int fbdev_blank(struct FbDev *fb, int blank);
 void fbdev_close(struct FbDev *fb);
 
 #endif
