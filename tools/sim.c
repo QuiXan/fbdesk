@@ -6,12 +6,13 @@
  * Commands:
  *   open-term | open-settings | back | toggle-kb
  *   tap X Y | down X Y | move X Y | up | swipe X1 Y1 X2 Y2
- *   key LABEL | type TEXT | brightness N | wait MS | idle SECONDS
+ *   key LABEL | type TEXT | brightness N | lang 0|1 | wait MS | idle SECONDS
  *   state | shot FILE | quit
  */
 #define _GNU_SOURCE
 #include "../src/ui.h"
 #include "../src/theme.h"
+#include "../src/lang.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -348,6 +349,12 @@ static int handle_command(struct Sim *s, char *line)
         if (sscanf(rest, "%d", &a) != 1)
             return -1;
         s->ui.last_activity_ms = sim_now_ms() - (long long)a * 1000;
+        sim_render(s);
+    } else if (strcmp(cmd, "lang") == 0) {
+        if (sscanf(rest, "%d", &a) != 1 || a < 0 || a > 1)
+            return -1;
+        lang_set(a ? LANG_ZH_CN : LANG_EN);
+        ui_mark_all(&s->ui);
         sim_render(s);
     } else if (strcmp(cmd, "persist") == 0) {
         s->ui.persist = 1;

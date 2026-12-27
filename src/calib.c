@@ -3,6 +3,7 @@
 #include "theme.h"
 #include "fbdev.h"
 #include "input.h"
+#include "lang.h"
 
 #include <errno.h>
 #include <poll.h>
@@ -100,29 +101,30 @@ static void calib_render(struct FbDev *fb, const struct CalState *st)
                 st->did_h && st->did_v ? green : accent);
     }
 
-    text_center(g, w / 2, h * 6 / 100, "TOUCH CALIBRATION", ts, fg);
+    text_center(g, w / 2, h * 6 / 100, T("TOUCH CALIBRATION"), ts, fg);
     y = h * 6 / 100 + 16 * ts + 16 * u;
     for (i = 0; i < (int)(sizeof(lines) / sizeof(lines[0])); i++) {
-        text_center(g, w / 2, y, lines[i], bs, dim);
+        text_center(g, w / 2, y, T(lines[i]), bs, dim);
         y += 22 * bs;
     }
     y += 14 * u;
 
     if (st->done) {
-        snprintf(buf, sizeof(buf), "Calibrated: %dx%d at (%d,%d)",
+        snprintf(buf, sizeof(buf), T("Calibrated: %dx%d at (%d,%d)"),
                  st->maxx - st->minx + 1, st->maxy - st->miny + 1,
                  st->minx, st->miny);
         text_center(g, w / 2, y, buf, bs, green);
         y += 22 * bs;
-        text_center(g, w / 2, y, "Reloading desktop...", bs, fg);
+        text_center(g, w / 2, y, T("Reloading desktop..."), bs, fg);
     } else {
-        snprintf(buf, sizeof(buf), "Horizontal: %s     Vertical: %s",
-                 st->did_h ? "OK" : "waiting", st->did_v ? "OK" : "waiting");
+        snprintf(buf, sizeof(buf), T("Horizontal: %s     Vertical: %s"),
+                 T(st->did_h ? "OK" : "waiting"),
+                 T(st->did_v ? "OK" : "waiting"));
         text_center(g, w / 2, y, buf, bs,
                     (st->did_h || st->did_v) ? amber : fg);
         y += 22 * bs;
         if (st->any) {
-            snprintf(buf, sizeof(buf), "touched area: %dx%d at (%d,%d)",
+            snprintf(buf, sizeof(buf), T("touched area: %dx%d at (%d,%d)"),
                      st->maxx - st->minx + 1, st->maxy - st->miny + 1,
                      st->minx, st->miny);
             text_center(g, w / 2, y, buf, bs, dim);

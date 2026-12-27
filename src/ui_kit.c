@@ -2,6 +2,7 @@
 #include "theme.h"
 #include "ui_kit.h"
 #include "ui_internal.h"
+#include "lang.h"
 
 void ui_kit_slider(struct Gfx *g, int x, int y, int w, int th,
                    int fillw, int knob_x, int u, uint32_t handle)
@@ -22,7 +23,7 @@ void ui_kit_header(struct Ui *ui, struct Gfx *g, const char *title,
     int fs = max_int(1, u);
     uint32_t fg = theme_col(g, &fb_theme.fg);
     uint32_t accent = theme_col(g, &fb_theme.accent_hi);
-    const char *back = "< back";
+    const char *back = T("< back");
     int tw = gfx_text_width(back, fs);
 
     gfx_fill(g, 0, y0, ui->w, h, theme_col(g, &fb_theme.header));
@@ -40,7 +41,7 @@ void ui_kit_header(struct Ui *ui, struct Gfx *g, const char *title,
     ui->kb_toggle_rect.w = 0;
     ui->kb_toggle_rect.h = 0;
     if (kb_toggle) {
-        const char *s = ui->kb_visible ? "hide" : "kb";
+        const char *s = T(ui->kb_visible ? "hide" : "kb");
         tw = gfx_text_width(s, fs);
         ui->kb_toggle_rect.x = ui->w - 10 * u - (tw + 16 * u);
         ui->kb_toggle_rect.y = y0 + 5 * u;

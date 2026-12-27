@@ -4,6 +4,7 @@
 #include "config.h"
 #include "home.h"
 #include "keyboard.h"
+#include "lang.h"
 #include "terminal.h"
 #include "ui_kit.h"
 #include "theme.h"
@@ -27,6 +28,27 @@ static int timeout_index(int sec);
 
 /* Draw one (possibly long) line, wrapping at spaces or, for an overlong
  * single token, at characters.  Returns the next baseline y. */
+static size_t utf8_index_next(const char *s, size_t pos, size_t len)
+{
+    unsigned char c = (unsigned char)s[pos];
+
+    if (c < 0x80)
+        return pos + 1;
+    if ((c & 0xe0) == 0xc0 && pos + 2 <= len &&
+        ((unsigned char)s[pos + 1] & 0xc0) == 0x80)
+        return pos + 2;
+    if ((c & 0xf0) == 0xe0 && pos + 3 <= len &&
+        ((unsigned char)s[pos + 1] & 0xc0) == 0x80 &&
+        ((unsigned char)s[pos + 2] & 0xc0) == 0x80)
+        return pos + 3;
+    if ((c & 0xf8) == 0xf0 && pos + 4 <= len &&
+        ((unsigned char)s[pos + 1] & 0xc0) == 0x80 &&
+        ((unsigned char)s[pos + 2] & 0xc0) == 0x80 &&
+        ((unsigned char)s[pos + 3] & 0xc0) == 0x80)
+        return pos + 4;
+    return pos + 1;
+}
+
 static int draw_wrapped(struct Gfx *g, int x, int y, int maxw, const char *s,
                         int scale, uint32_t color)
 {
@@ -51,19 +73,20 @@ static int draw_wrapped(struct Gfx *g, int x, int y, int maxw, const char *s,
             i = j;
         }
         if (best == pos) {
-            size_t k = pos + 1;
-            while (k <= len && k - pos < sizeof(buf)) {
-                memcpy(buf, s + pos, k - pos);
-                buf[k - pos] = 0;
+            size_t k = pos;
+            while (k < len) {
+                size_t n = utf8_index_next(s, k, len);
+                if (n - pos >= sizeof(buf))
+                    break;
+                memcpy(buf, s + pos, n - pos);
+                buf[n - pos] = 0;
                 if (gfx_text_width(buf, scale) > maxw)
                     break;
-                k++;
+                k = n;
             }
-            best = k - 1;
+            best = k;
             if (best <= pos)
-                best = pos + 1;
-            if (best > len)
-                best = len;
+                best = utf8_index_next(s, pos, len);
         }
         {
             size_t e = best;
@@ -508,7 +531,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     } else if (ui->sys.bat.present) {
         snprintf(btxt, sizeof(btxt), "??%%");
     } else {
-        snprintf(btxt, sizeof(btxt), "AC");
+        snprintf(btxt, sizeof(btxt), "%s", T("AC"));
     }
     icon_x = ui->w - 16 * u - 33 * u - margin_r;
     icon_y = (ui->status_h - 15 * u) / 2;
@@ -529,7 +552,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     time_w = gfx_text_width(ui->clock, ts);
     gfx_text(g, time_x, ty, ui->clock, ts, fg);
 
-    ips = ui->sys.has_ip ? ui->sys.ip : "no ip";
+    ips = ui->sys.has_ip ? ui->sys.ip : T("no ip");
     ip_ts = ts;
     free_x0 = time_x + time_w + 4 * u;
     free_x1 = btxt_x - 4 * u;
@@ -589,7 +612,7 @@ static void render_lock(struct Ui *ui, struct Gfx *g)
     ui->lock_track_w = track_w;
     ui->lock_track_h = track_h;
     hint_y = track_y - 16 * u - 20 * u;
-    text_center(g, w / 2, hint_y, "Slide right to unlock", u, dim);
+    text_center(g, w / 2, hint_y, T("Slide right to unlock"), u, dim);
 
     fillw = knob_x + track_h - track_x;
     ui_kit_slider(g, track_x, track_y, track_w, track_h, fillw, knob_x,
@@ -630,7 +653,7 @@ static void render_home(struct Ui *ui, struct Gfx *g)
         }
         gfx_round_rect(g, r->x, r->y, r->w, r->w, rad,
                        col(g, app->r, app->g, app->b));
-        text_center(g, r->x + r->w / 2, r->y + r->w + 12 * u, app->label,
+        text_center(g, r->x + r->w / 2, r->y + r->w + 12 * u, T(app->label),
                     u, active ? border : label);
     }
 }
@@ -777,47 +800,65 @@ static void wifi_begin_password(struct Ui *ui, int idx)
     ui_mark_all(ui);
 }
 
-static void wifi_ssid_copy(char *dst, size_t n, const char *src);
+static void wifi_ssid_copy(char *dst, size_t n, const char *src,
+                           int scale, int maxw);
 
-static const char *wifi_root_text(const struct Ui *ui, char *buf, size_t n)
+static const char *wifi_root_text(const struct Ui *ui, char *buf, size_t n,
+                                  int scale, int maxw)
 {
 
     if (ui->wifi_backend < 0 ||
         !wifi_backend_available(ui->wifi_backend))
-        return "no backend";
+        return T("no backend");
     if (!ui->wifi_enabled)
-        return "off";
+        return T("off");
     if (!ui->wifi_connected || !ui->wifi_ssid[0])
-        return "not connected";
-    wifi_ssid_copy(buf, n, ui->wifi_ssid);
+        return T("not connected");
+    wifi_ssid_copy(buf, n, ui->wifi_ssid, scale, maxw);
     return buf;
 }
 
-static void wifi_ssid_copy(char *dst, size_t n, const char *src)
+/* UTF-8-aware display copy: truncate at a glyph boundary with ".." and
+ * bound the pixel width, so mixed ASCII/Chinese SSIDs never collide with
+ * the controls on the right. */
+static void wifi_ssid_copy(char *dst, size_t n, const char *src,
+                           int scale, int maxw)
 {
-    size_t i = 0, j = 0;
+    size_t i = 0, j = 0, len;
+    int ellipsis_w;
 
     if (n == 0)
         return;
-    while (src[i] && j + 4 < n) {
+    dst[0] = 0;
+    if (maxw < 0)
+        maxw = 0;
+    len = strlen(src);
+    ellipsis_w = gfx_text_width("..", scale);
+    while (i < len) {
+        size_t next = utf8_index_next(src, i, len);
+        size_t clen = next - i;
         unsigned char c = (unsigned char)src[i];
-        if (c >= 0x80) {
-            i++;
-            while (((unsigned char)src[i] & 0xc0) == 0x80)
-                i++;
-            dst[j++] = '?';
-        } else if (c >= 32 && c < 127) {
-            dst[j++] = (char)c;
-            i++;
-        } else {
-            i++;
+
+        if (c < 32) {
+            i = next;
+            continue;
         }
+        if (j + clen + 1 >= n)
+            break;
+        memcpy(dst + j, src + i, clen);
+        dst[j + clen] = 0;
+        if (gfx_text_width(dst, scale) + (next < len ? ellipsis_w : 0) > maxw) {
+            dst[j] = 0;
+            break;
+        }
+        j += clen;
+        i = next;
     }
-    if (src[i] && j + 3 < n) {
+    if (i < len && j + 3 < n) {
         dst[j++] = '.';
         dst[j++] = '.';
+        dst[j] = 0;
     }
-    dst[j] = 0;
 }
 
 static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
@@ -839,7 +880,7 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     struct Rect r;
 
     if (ui->wifi_pass_mode) {
-        char ssid[32], masked[40];
+        char ssid[64], masked[40];
         int shown, i;
         uint32_t fg = theme_col(g, &fb_theme.fg);
 
@@ -856,10 +897,11 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
         r.h = 40 * u;
         ui_kit_card(ui, g, &r, 0);
         gfx_text(g, r.x + 10 * u,
-                 r.y + (r.h - 16 * fs) / 2, "connect to", fs,
+                 r.y + (r.h - 16 * fs) / 2, T("connect to"), fs,
                  theme_col(g, &fb_theme.dim));
         wifi_ssid_copy(ssid, sizeof(ssid),
-                       ui->wifi_networks[ui->wifi_selected_net].ssid);
+                       ui->wifi_networks[ui->wifi_selected_net].ssid,
+                       u, r.w - 20 * u - gfx_text_width(T("connect to"), fs) - 8 * u);
         gfx_text(g, r.x + r.w - 10 * u - gfx_text_width(ssid, u),
                  r.y + (r.h - 16 * u) / 2, ssid, u, fg);
         y += r.h + gap;
@@ -876,11 +918,11 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
         r.w = w;
         r.h = 44 * u;
         ui_kit_card(ui, g, &r, 1);
-        gfx_text(g, r.x + 10 * u, r.y + 10 * u, "password", fs,
+        gfx_text(g, r.x + 10 * u, r.y + 10 * u, T("password"), fs,
                  theme_col(g, &fb_theme.dim));
         gfx_text(g, r.x + 10 * u, r.y + 28 * u, masked, u, fg);
         y += r.h + gap;
-        gfx_text(g, x0, y, "Enter = connect    back = cancel", fs,
+        gfx_text(g, x0, y, T("Enter = connect    back = cancel"), fs,
                  theme_col(g, &fb_theme.dim));
         keyboard_render(ui, g);
         return;
@@ -900,23 +942,23 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     y += th + gap;
 
     if (backend < 0)
-        snprintf(status, sizeof(status), "no wifi backend");
+        snprintf(status, sizeof(status), "%s", T("no wifi backend"));
     else if (!available)
-        snprintf(status, sizeof(status), "backend unavailable");
+        snprintf(status, sizeof(status), "%s", T("backend unavailable"));
     else if (!ui->wifi_enabled)
-        snprintf(status, sizeof(status), "wifi is off");
+        snprintf(status, sizeof(status), "%s", T("wifi is off"));
     else if (ui->wifi_scan_error)
-        snprintf(status, sizeof(status), "scan failed");
+        snprintf(status, sizeof(status), "%s", T("scan failed"));
     else if (ui->wifi_count == 0)
-        snprintf(status, sizeof(status), "no networks found");
+        snprintf(status, sizeof(status), "%s", T("no networks found"));
     else
-        snprintf(status, sizeof(status), "%d networks", ui->wifi_count);
+        snprintf(status, sizeof(status), T("%d networks"), ui->wifi_count);
     gfx_text(g, x0, y + (scan_h - 16 * fs) / 2, status, fs, dim);
     ui->wifi_scan_rect.x = x0 + w - scan_w;
     ui->wifi_scan_rect.y = y;
     ui->wifi_scan_rect.w = scan_w;
     ui->wifi_scan_rect.h = scan_h;
-    ui_kit_button(ui, g, &ui->wifi_scan_rect, "scan",
+    ui_kit_button(ui, g, &ui->wifi_scan_rect, T("scan"),
                   ui->active_ctl == CTL_WIFI_SCAN);
     y += scan_h + 10 * u;
 
@@ -946,8 +988,10 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
         for (i = 0; i < shown; i++) {
             int idx = start + i;
             const struct WifiNetwork *net = &ui->wifi_networks[idx];
-            char ssid[20], meta[24];
+            char ssid[64], meta[24];
 
+            snprintf(meta, sizeof(meta), "%d%% %s", net->signal,
+                     T(net->secured ? "wpa" : "open"));
             r.x = x0;
             r.y = list_y + i * (row_h + row_gap);
             r.w = row_w;
@@ -956,12 +1000,11 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
             ui_kit_card(ui, g, &r, net->connected ||
                         (ui->active_ctl == CTL_WIFI_NET &&
                          ui->active_key == idx));
-            wifi_ssid_copy(ssid, sizeof(ssid), net->ssid);
+            wifi_ssid_copy(ssid, sizeof(ssid), net->ssid, ssid_fs,
+                           row_w - 20 * u - gfx_text_width(meta, meta_fs) - 8 * u);
             gfx_text(g, r.x + 10 * u,
                      r.y + (row_h - 16 * ssid_fs) / 2, ssid, ssid_fs,
                      net->connected ? theme_col(g, &fb_theme.accent_hi) : fg);
-            snprintf(meta, sizeof(meta), "%d%% %s", net->signal,
-                     net->secured ? "wpa" : "open");
             gfx_text(g, r.x + r.w - 10 * u - gfx_text_width(meta, meta_fs),
                      r.y + (row_h - 16 * meta_fs) / 2, meta, meta_fs, dim);
         }
@@ -1014,6 +1057,13 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
     ui->set_root_display.w = w;
     ui->set_root_display.h = card_h;
     y += card_h + gap;
+#if CONFIG_LANG_ZH_CN
+    ui->set_root_language.x = x0;
+    ui->set_root_language.y = y;
+    ui->set_root_language.w = w;
+    ui->set_root_language.h = card_h;
+    y += card_h + gap;
+#endif
     ui->set_root_lock.x = x0;
     ui->set_root_lock.y = y;
     ui->set_root_lock.w = w;
@@ -1029,18 +1079,21 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
                        ui->active_ctl == CTL_WIFI_SWITCH);
     gfx_text(g, ui->set_root_wifi.x + 10 * u,
              ui->set_root_wifi.y + (card_h - 16 * u) / 2,
-             "wifi", u, fg);
+             T("wifi"), u, fg);
     {
         int sw = 42 * u, sh = 20 * u;
         int sx = ui->set_root_wifi.x + ui->set_root_wifi.w - 10 * u - sw;
         int sy = ui->set_root_wifi.y + (card_h - sh) / 2;
-        char wtext[32];
-        const char *s = wifi_root_text(ui, wtext, sizeof(wtext));
-        int tw = gfx_text_width(s, fs);
-        int tx = sx - 8 * u - tw;
+        char wtext[64];
+        const char *s;
+        int tw, tx;
         int label_end = ui->set_root_wifi.x + 10 * u +
-                        gfx_text_width("wifi", u) + 8 * u;
+                        gfx_text_width(T("wifi"), u) + 8 * u;
+        int maxw = sx - 8 * u - label_end;
 
+        s = wifi_root_text(ui, wtext, sizeof(wtext), fs, maxw);
+        tw = gfx_text_width(s, fs);
+        tx = sx - 8 * u - tw;
         if (tx >= label_end)
             gfx_text(g, tx,
                      ui->set_root_wifi.y + (card_h - 16 * fs) / 2,
@@ -1056,21 +1109,31 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
                        ui->active_ctl == CTL_SET_DISPLAY);
     gfx_text(g, ui->set_root_display.x + 10 * u,
              ui->set_root_display.y + (card_h - 16 * u) / 2,
-             "display", u, fg);
+             T("display"), u, fg);
     if (ui->sys.bright.available)
         snprintf(btxt, sizeof(btxt), "%d/%d",
                  ui->sys.bright.raw, ui->sys.bright.max);
     else
-        snprintf(btxt, sizeof(btxt), "n/a");
+        snprintf(btxt, sizeof(btxt), "%s", T("n/a"));
     snprintf(val, sizeof(val), "%s  %s", btxt,
-             timeout_labels[timeout_index(ui->off_timeout)]);
+             T(timeout_labels[timeout_index(ui->off_timeout)]));
     draw_settings_row_value(ui, g, &ui->set_root_display, fs, val, 1);
+
+#if CONFIG_LANG_ZH_CN
+    ui_kit_card(ui, g, &ui->set_root_language,
+                       ui->active_ctl == CTL_SET_LANGUAGE);
+    gfx_text(g, ui->set_root_language.x + 10 * u,
+             ui->set_root_language.y + (card_h - 16 * u) / 2,
+             T("language"), u, fg);
+    draw_settings_row_value(ui, g, &ui->set_root_language, fs,
+                            lang_get() == LANG_ZH_CN ? "中文" : "English", 0);
+#endif
 
     ui_kit_card(ui, g, &ui->set_root_lock,
                        ui->active_ctl == CTL_LOCKSWITCH);
     gfx_text(g, ui->set_root_lock.x + 10 * u,
              ui->set_root_lock.y + (card_h - 16 * u) / 2,
-             "lock screen", u, fg);
+             T("lock screen"), u, fg);
     {
         int sw = 42 * u, sh = 20 * u;
         int sx = ui->set_root_lock.x + ui->set_root_lock.w - 10 * u - sw;
@@ -1086,9 +1149,9 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
                        ui->active_ctl == CTL_SET_SYSTEM);
     gfx_text(g, ui->set_root_system.x + 10 * u,
              ui->set_root_system.y + (card_h - 16 * u) / 2,
-             "system", u, fg);
+             T("system"), u, fg);
     draw_settings_row_value(ui, g, &ui->set_root_system, fs,
-                            "diagnostics", 1);
+                            T("diagnostics"), 1);
 }
 
 static void render_settings_display(struct Ui *ui, struct Gfx *g)
@@ -1128,11 +1191,11 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[0] = r;
     ui_kit_card(ui, g, &r, bright_active);
-    gfx_text(g, inner_x, y + cp, "brightness", u, fg);
+    gfx_text(g, inner_x, y + cp, T("brightness"), u, fg);
     if (avail)
         snprintf(val, sizeof(val), "%d/%d", raw, max);
     else
-        snprintf(val, sizeof(val), "n/a");
+        snprintf(val, sizeof(val), "%s", T("n/a"));
     gfx_text(g, right - gfx_text_width(val, u), y + cp, val, u,
              avail ? accent : dim);
     row_y = y + cp + 24 * u;
@@ -1175,10 +1238,10 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     r.x = x0; r.y = y; r.w = w; r.h = card_h;
     ui->set_card[1] = r;
     ui_kit_card(ui, g, &r, ui->active_ctl == CTL_TIMEOUT);
-    gfx_text(g, inner_x, y + cp, "screen off", u, fg);
+    gfx_text(g, inner_x, y + cp, T("screen off"), u, fg);
     cur_idx = timeout_index(ui->off_timeout);
-    gfx_text(g, right - gfx_text_width(timeout_labels[cur_idx], u),
-             y + cp, timeout_labels[cur_idx], u, accent);
+    gfx_text(g, right - gfx_text_width(T(timeout_labels[cur_idx]), u),
+             y + cp, T(timeout_labels[cur_idx]), u, accent);
     row_y = y + cp + 24 * u;
     span = w - 2 * cp;
     seg_gap = max_int(4, 2 * u);
@@ -1197,7 +1260,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
                                       theme_col(g, &fb_theme.track_off);
         gfx_round_rect(g, sx, row_y, seg_w, th, max_int(4, 2 * u), sc);
         text_center(g, sx + seg_w / 2, row_y + th + 8 * u,
-                    timeout_labels[i], ls, i == cur_idx ? fg : dim);
+                    T(timeout_labels[i]), ls, i == cur_idx ? fg : dim);
     }
     y += card_h + gap;
 
@@ -1205,7 +1268,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[2] = r;
     ui_kit_card(ui, g, &r, bar_active);
-    gfx_text(g, inner_x, y + cp, "bar height", u, fg);
+    gfx_text(g, inner_x, y + cp, T("bar height"), u, fg);
     {
         int pct = ui->bar_height;
         if (pct < BAR_HEIGHT_MIN) pct = BAR_HEIGHT_MIN;
@@ -1249,7 +1312,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[3] = r;
     ui_kit_card(ui, g, &r, margin_active);
-    gfx_text(g, inner_x, y + cp, "status margin", u, fg);
+    gfx_text(g, inner_x, y + cp, T("status margin"), u, fg);
     snprintf(val, sizeof(val), "L%d%% R%d%%", ui->status_margin_left,
              ui->status_margin_right);
     gfx_text(g, right - gfx_text_width(val, u), y + cp, val, u, accent);
@@ -1319,9 +1382,9 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
     ui->set_card[4] = r;
     ui_kit_card(ui, g, &r, theme_active);
-    gfx_text(g, inner_x, y + cp, "accent", u, fg);
-    gfx_text(g, right - gfx_text_width(theme_accent_name(theme_accent_index()), u),
-             y + cp, theme_accent_name(theme_accent_index()), u, accent);
+    gfx_text(g, inner_x, y + cp, T("accent"), u, fg);
+    gfx_text(g, right - gfx_text_width(T(theme_accent_name(theme_accent_index())), u),
+             y + cp, T(theme_accent_name(theme_accent_index())), u, accent);
     row_y = y + cp + 24 * u;
     ui->theme_minus_rect.x = inner_x;
     ui->theme_minus_rect.y = row_y;
@@ -1365,19 +1428,20 @@ static int wrapped_line_count(const char *s, int maxw, int scale)
             i = j;
         }
         if (best == pos) {
-            size_t k = pos + 1;
-            while (k <= len && k - pos < sizeof(buf)) {
-                memcpy(buf, s + pos, k - pos);
-                buf[k - pos] = 0;
+            size_t k = pos;
+            while (k < len) {
+                size_t n = utf8_index_next(s, k, len);
+                if (n - pos >= sizeof(buf))
+                    break;
+                memcpy(buf, s + pos, n - pos);
+                buf[n - pos] = 0;
                 if (gfx_text_width(buf, scale) > maxw)
                     break;
-                k++;
+                k = n;
             }
-            best = k - 1;
+            best = k;
             if (best <= pos)
-                best = pos + 1;
-            if (best > len)
-                best = len;
+                best = utf8_index_next(s, pos, len);
         }
         lines++;
         pos = best;
@@ -1400,33 +1464,33 @@ static void render_settings_system(struct Ui *ui, struct Gfx *g)
     struct Rect r;
     uint32_t dim = theme_col(g, &fb_theme.dim);
 
-    snprintf(lines[n++], sizeof(lines[0]), "display  %dx%d %dbpp  %.31s",
+    snprintf(lines[n++], sizeof(lines[0]), T("display  %dx%d %dbpp  %.31s"),
              ui->hw.fb_w, ui->hw.fb_h, ui->hw.fb_bpp, ui->hw.fb_id);
     if (ui->hw.touch_present)
-        snprintf(lines[n++], sizeof(lines[0]), "touch    %.63s  %.79s",
+        snprintf(lines[n++], sizeof(lines[0]), T("touch    %.63s  %.79s"),
                  ui->hw.touch_path, ui->hw.touch_name);
     else
-        snprintf(lines[n++], sizeof(lines[0]), "touch    none");
+        snprintf(lines[n++], sizeof(lines[0]), "%s", T("touch    none"));
     if (ui->sys.bat.present && ui->sys.bat.percent >= 0)
-        snprintf(lines[n++], sizeof(lines[0]), "battery  %d%% %.23s",
-                 ui->sys.bat.percent, ui->sys.bat.status);
+        snprintf(lines[n++], sizeof(lines[0]), T("battery  %d%% %.23s"),
+                 ui->sys.bat.percent, T(ui->sys.bat.status));
     else if (ui->sys.bat.present)
-        snprintf(lines[n++], sizeof(lines[0]), "battery  present");
+        snprintf(lines[n++], sizeof(lines[0]), "%s", T("battery  present"));
     else
-        snprintf(lines[n++], sizeof(lines[0]), "battery  not present");
+        snprintf(lines[n++], sizeof(lines[0]), "%s", T("battery  not present"));
     if (avail) {
         const char *bp = ui->sys.bright.path;
         if (strncmp(bp, "/sys/class/", 11) == 0)
             bp += 11;
-        snprintf(lines[n++], sizeof(lines[0]), "backlight %.200s", bp);
+        snprintf(lines[n++], sizeof(lines[0]), T("backlight %.200s"), bp);
     } else {
-        snprintf(lines[n++], sizeof(lines[0]), "backlight unavailable");
+        snprintf(lines[n++], sizeof(lines[0]), "%s", T("backlight unavailable"));
     }
     if (ui->sys.has_ip)
-        snprintf(lines[n++], sizeof(lines[0]), "network  %.15s %.15s",
+        snprintf(lines[n++], sizeof(lines[0]), T("network  %.15s %.15s"),
                  ui->sys.ifname, ui->sys.ip);
     else
-        snprintf(lines[n++], sizeof(lines[0]), "network  none");
+        snprintf(lines[n++], sizeof(lines[0]), "%s", T("network  none"));
 
     for (i = 0; i < n; i++)
         lines_n += wrapped_line_count(lines[i], w - 2 * cp, fs);
@@ -1440,9 +1504,9 @@ static void render_settings_system(struct Ui *ui, struct Gfx *g)
 
 static void render_settings(struct Ui *ui, struct Gfx *g)
 {
-    const char *title = ui->settings_page == 1 ? "display" :
-                        ui->settings_page == 2 ? "system" :
-                        ui->settings_page == 3 ? "wifi" : "setting";
+    const char *title = ui->settings_page == 1 ? T("display") :
+                        ui->settings_page == 2 ? T("system") :
+                        ui->settings_page == 3 ? T("wifi") : T("setting");
 
     gfx_fill(g, 0, ui->status_h, ui->w, ui->h - ui->status_h,
              theme_col(g, &fb_theme.bg));
@@ -1484,21 +1548,21 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         ui->pwr_panel.w = bw;
         ui->pwr_panel.h = box_h;
         gfx_round_rect(g, x, y, bw, box_h, 8 * u, theme_col(g, &fb_theme.panel));
-        text_center(g, w / 2, y + pad, "power", bfs, fg);
+        text_center(g, w / 2, y + pad, T("power"), bfs, fg);
         by = y + pad + title_h + gap;
         for (i = 0; i < 4; i++) {
             ui->pwr_btn[i].x = x + pad;
             ui->pwr_btn[i].y = by;
             ui->pwr_btn[i].w = bw - 2 * pad;
             ui->pwr_btn[i].h = btn_h;
-            ui_kit_power_button(ui, g, &ui->pwr_btn[i], labels[i],
+            ui_kit_power_button(ui, g, &ui->pwr_btn[i], T(labels[i]),
                               i == 0 && lock_disabled, 0,
                               ui->active_ctl == CTL_PWR_BTN &&
                               ui->active_key == i);
             by += btn_h + btn_gap;
         }
     } else {
-        const char *q = ui->power_menu == 2 ? "reboot?" : "power off?";
+        const char *q = ui->power_menu == 2 ? T("reboot?") : T("power off?");
         int btn_w;
 
         box_h = 2 * pad + title_h + gap + btn_h;
@@ -1520,9 +1584,9 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         ui->pwr_ok.y = by;
         ui->pwr_ok.w = btn_w;
         ui->pwr_ok.h = btn_h;
-        ui_kit_power_button(ui, g, &ui->pwr_cancel, "cancel", 0, 0,
+        ui_kit_power_button(ui, g, &ui->pwr_cancel, T("cancel"), 0, 0,
                           ui->active_ctl == CTL_PWR_CANCEL);
-        ui_kit_power_button(ui, g, &ui->pwr_ok, "confirm", 0, 1,
+        ui_kit_power_button(ui, g, &ui->pwr_ok, T("confirm"), 0, 1,
                           ui->active_ctl == CTL_PWR_OK);
     }
 }
@@ -1939,6 +2003,11 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         } else if (rect_contains(&ui->set_root_display, x, y)) {
             ui->active_ctl = CTL_SET_DISPLAY;
             ui_mark_all(ui);
+#if CONFIG_LANG_ZH_CN
+        } else if (rect_contains(&ui->set_root_language, x, y)) {
+            ui->active_ctl = CTL_SET_LANGUAGE;
+            ui_mark_all(ui);
+#endif
         } else if (rect_contains(&ui->set_root_lock, x, y) ||
                    rect_contains(&ui->lock_switch_rect, x, y)) {
             ui->active_ctl = CTL_LOCKSWITCH;
@@ -2237,6 +2306,17 @@ void ui_touch_move(struct Ui *ui, int x, int y)
             ui_mark_all(ui);
         }
         return;
+    case CTL_SET_LANGUAGE:
+#if CONFIG_LANG_ZH_CN
+        if (!rect_contains(&ui->set_root_language, x, y)) {
+            ui->active_ctl = CTL_NONE;
+            ui_mark_all(ui);
+        }
+#else
+        ui->active_ctl = CTL_NONE;
+        ui_mark_all(ui);
+#endif
+        return;
     case CTL_SET_SYSTEM:
         if (!rect_contains(&ui->set_root_system, x, y)) {
             ui->active_ctl = CTL_NONE;
@@ -2430,6 +2510,16 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             ui->settings_page = 1;
             ui_mark_all(ui);
         }
+        break;
+    case CTL_SET_LANGUAGE:
+#if CONFIG_LANG_ZH_CN
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 0) {
+            lang_set(lang_get() == LANG_ZH_CN ? LANG_EN : LANG_ZH_CN);
+            if (ui->persist)
+                config_update_language(lang_get() == LANG_ZH_CN ? 1 : 0);
+            ui_mark_all(ui);
+        }
+#endif
         break;
     case CTL_SET_SYSTEM:
         if (ui->screen == SCR_SETTINGS) {

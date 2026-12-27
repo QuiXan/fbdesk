@@ -109,17 +109,19 @@ static void config_test(void)
     check(config_update_status_margins(12, 5) == 0, "save status margins");
     check(config_update_theme_accent(0x123456) == 0, "save theme accent");
     check(config_update_wifi_backend(1) == 0, "save wifi backend");
+    check(config_update_language(1) == 0, "save language");
     {
         struct FbdeskConfig c;
         check(config_load(&c) == 1 && c.has_area && c.has_brightness &&
               c.has_timeout && c.has_lock_screen && c.has_bar_height &&
               c.has_status_margin_left && c.has_status_margin_right &&
-              c.has_theme_accent && c.has_wifi_backend &&
+              c.has_theme_accent && c.has_wifi_backend && c.has_language &&
               c.brightness == 123 && c.off_timeout == 180 &&
               c.lock_screen == 0 && c.bar_height == 8 &&
               c.status_margin_left == 12 && c.status_margin_right == 5 &&
-              c.theme_accent == 0x123456 && c.wifi_backend == 1,
-              "area, brightness, timeout, lock-screen, bar height, margins, accent and wifi coexist");
+              c.theme_accent == 0x123456 && c.wifi_backend == 1 &&
+              c.language == 1,
+              "area, brightness, timeout, lock-screen, bar height, margins, accent, wifi and language coexist");
         touch_area_reset();
         check(config_load(&c) == 1 && !c.has_area && c.has_brightness &&
               c.brightness == 123 && c.has_timeout && c.off_timeout == 180 &&
@@ -128,8 +130,8 @@ static void config_test(void)
               c.has_status_margin_right && c.status_margin_left == 12 &&
               c.status_margin_right == 5 && c.has_theme_accent &&
               c.theme_accent == 0x123456 && c.has_wifi_backend &&
-              c.wifi_backend == 1,
-              "reset area keeps brightness, timeout, lock-screen, bar height, margins, accent and wifi");
+              c.wifi_backend == 1 && c.has_language && c.language == 1,
+              "reset area keeps brightness, timeout, lock-screen, bar height, margins, accent, wifi and language");
     }
     check(config_update_bar_height(99) == 0, "save clamped bar height");
     {

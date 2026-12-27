@@ -31,6 +31,8 @@ struct FbdeskConfig {
     unsigned int theme_accent; /* 0xRRGGBB; presets or a custom colour */
     int has_wifi_backend;
     int wifi_backend;        /* 0=wpa_cli, 1=iwctl, 2=nmcli */
+    int has_language;
+    int language;            /* 0=English, 1=Simplified Chinese */
 };
 
 /* Load/save the first usable config file.  Currently stores touch_area,
@@ -46,6 +48,7 @@ int config_update_bar_height(int percent);
 int config_update_status_margins(int left, int right);
 int config_update_theme_accent(unsigned int rgb);
 int config_update_wifi_backend(int backend);
+int config_update_language(int language);
 
 /* Calibration helpers, implemented on top of the same file. */
 int touch_area_load(struct TouchArea *a);

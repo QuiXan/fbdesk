@@ -16,8 +16,8 @@ fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或�
 项目用根目录的 `.config` 描述构建：默认 **musl + 静态链接**。
 
 ```sh
-make menuconfig      # libc / static / apps / 编译期默认设置
-make                 # 按 .config 生成 ./fbdesk（默认约 258 KiB）
+make menuconfig      # libc / static / apps / 中文语言包 / 编译期默认设置
+make                 # 按 .config 生成 ./fbdesk（中文语言包默认开启，约 514 KiB）
 make musl            # 强制静态 musl 构建
 make sim             # x86 模拟器 ./sim（需要 host cc）
 make test            # 触摸映射/protocol A/B + 终端解析器单元测试
@@ -27,7 +27,8 @@ make test            # 触摸映射/protocol A/B + 终端解析器单元测试
 `make menuconfig` 的顶层项目：
 
 - `configs`：写入二进制默认值的设置（熄屏时间、锁屏、栏高、状态栏边距和默认强调色）。
-- `apps`：终端和键盘的编译开关；终端关闭后主页不再出现 `term` 图标，键盘关闭后终端仍保留但没有屏幕键盘。
+- `apps`：终端和键盘的编译开关；终端关闭后主页不再出现终端图标，键盘关闭后终端仍保留但没有屏幕键盘。
+- `lang-zh-cn`：中文语言包（`src/lang-zh_cn.c` + GB2312 16×16 字库）的编译开关，默认开启。关闭后不编译字库/翻译，设置页不显示 `语言` 卡片，非 ASCII SSID 回退为 `?`。
 - `libc`：`glibc` / `musl` 二选一，默认 `musl`。
 - `static`：是否静态链接。
 - `save and exit`。
@@ -68,8 +69,8 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ![term scrollbar](docs/screenshots/term-scroll.png)
 ![real framebuffer](docs/screenshots/real-fb-1280x800.png)
 
-（界面截图由 x86 模拟器生成，状态栏中的电池是模拟值；最后一张是真实
-Linux framebuffer 的输出。）
+（界面截图由 x86 模拟器生成，展示中文语言包；状态栏中的电池是模拟值。
+终端截图和最后一张 real-fb 旧截图仍为英文；最后一张是真实 Linux framebuffer 的输出。）
 
 ## 特性
 
@@ -84,7 +85,7 @@ Linux framebuffer 的输出。）
   - 自动做 X/Y 交换：比较触摸 ABS 范围的长宽比和屏幕长宽比，谁更接近就
     用哪种映射。`--swap` / `--no-swap` 可覆盖。
   - 镜像（flip）无法从范围猜出，用 `--flip-x` / `--flip-y` 校正。
-- 锁屏：显示大号秒级时间和底部 `Slide right to unlock` 滑条。
+- 锁屏：显示大号秒级时间和底部解锁滑条（中文界面为“向右滑动解锁”）。
   **按住滑块头**向右拖，滑块 1:1 跟随手指，拖到接近右端（进度 ≥ 85%）
   松手解锁；拖不够会回弹。其他位置的滑动不响应。`--no-lock` 可跳过启动
   锁屏。
@@ -170,7 +171,8 @@ Linux framebuffer 的输出。）
   - `bar_height`：顶部栏高度百分比（4–10）；
   - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）；
   - `theme_accent`：强调色（`0xRRGGBB`，也可写 `#RRGGBB`）；
-  - `wifi_backend`：WiFi 后端（0 = `wpa_cli`，1 = `iwctl`，2 = `nmcli`）。
+  - `wifi_backend`：WiFi 后端（0 = `wpa_cli`，1 = `iwctl`，2 = `nmcli`）；
+  - `language`：界面语言（0 = English，1 = 简体中文）。
   设置里改亮度、熄屏时间、栏高或状态栏边距、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
 - UI 缩放基准 `u` 使用四舍五入：校准后的可用区域往往只比整屏窄几个像素，
@@ -219,13 +221,16 @@ Linux framebuffer 的输出。）
     删除、SGR 16 色、256 色和 24 位色（映射到 16 色）等。
   - shell 退出后显示提示，按 Enter 重新启动。
 - 设置：
-  - 第一层是四个带边框的卡片：`wifi`、`display`、`lock screen`（整行开关）
-    和 `system`；`wifi`/`display`/`system` 进入第二层，左上角 `< back` 逐级返回。
+  - 第一层是五个带边框的卡片：`wifi`、`display`、`language`（编译入中文语言包时
+    才出现）、`lock screen`（整行开关）和 `system`；`wifi`/`display`/`system`
+    进入第二层，左上角返回逐级返回。`language` 卡片显示当前语言
+    （`English` / `中文`，默认 English），点击在英语和简体中文间切换，结果写入
+    `language`（0 = English，1 = 简体中文）。
   - `wifi` 卡片右侧显示当前 SSID 和 WiFi 开关；点开关只切换开关，点卡片其余
     位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl`、`nmcli` 三个后端，未配置时
     自动选择第一个可用后端，选择结果写入 `wifi_backend`。
   - `wifi` 页有 `wpa_cli`/`iwctl`/`nmcli` 三个后端按钮和 `scan` 按钮，下面列出
-    扫描到的网络（较大字号 SSID、信号、open/wpa，当前连接带强调色边框）。
+    扫描到的网络（较大字号 SSID、信号、开放/加密，当前连接带强调色边框）。
     条目超过可视行数时右侧显示可拖动的滚动滑块。点网络连接：开放网络直接连，
     加密网络弹出密码输入，复用独立屏幕键盘；按 `enter` 连接，`back` 取消。
     无可用后端或扫描失败时页面显示原因。
@@ -244,8 +249,13 @@ Linux framebuffer 的输出。）
     中实现，统一从 `theme.c` 的 `fb_theme` 调色板取色，供后续 app 复用。
 - 默认写 `/sys/power/wake_lock` 防止 Android 在桌面上时自动灭屏，
   `--no-wake-lock` 可关闭。
-- 静态链接、无运行时依赖。musl arm64 版本约 258 KiB；glibc 静态版本
-  约 1 MiB；也可以在 `menuconfig` 中关闭 `static` 生成动态链接版。
+- 静态链接、无运行时依赖。开启中文语言包时 musl arm64 版本约 514 KiB；
+  关闭后约 258 KiB。glibc 静态版本约 1 MiB；也可以在 `menuconfig` 中关闭
+  `static` 生成动态链接版。
+- 可选中文界面：`src/lang-zh_cn.c` 提供翻译表，GB2312 16×16 点阵字库
+  （`src/font_zh_cn.c`，GNU Unifont 子集）让设置页、主页、锁屏、电源菜单、
+  校准页和 WiFi 列表显示中文；中文 SSID 直接按 UTF-8 绘制。字体覆盖 GB2312
+  常见汉字和全角符号，超出范围的字符回退为 `?`。终端正文/按键标签暂未翻译。
 
 ## 运行
 
@@ -357,10 +367,11 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 - 只实现 fbdev 后端，未实现 DRM/KMS。
 - 镜像方向不能自动判断，需要命令行参数；校准只确定可触摸矩形，不负责
   反推 flip 轴或 X/Y 交换。
-- 终端不支持 UTF-8/CJK 字形（非 ASCII 显示成 `?`）、宽字符、备用屏幕
-  （`?1049h`，所以 `vim`/`top` 这类全屏程序显示会乱）、复制粘贴和鼠标。
+- 终端正文仍未按 UTF-8 宽字符排版，终端标题、提示和按键标签也没有翻译；
+  备用屏幕（`?1049h`，所以 `vim`/`top` 这类全屏程序显示会乱）、复制粘贴
+  和鼠标也未支持。
 - 只跟随主触摸点；不支持双指缩放/多点手势。
-- 主页只提供 `term`、`setting`、`calib` 三个入口；没有多窗口、应用切换、
+- 主页只提供终端、设置、校准三个入口；没有多窗口、应用切换、
   壁纸或动画。终端标签最多 5 个。
 - 状态栏不显示 Wi-Fi 信号、SSID、温度、CPU 占用等信息；只显示时间、
   IPv4 和电池。
@@ -382,8 +393,8 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
    曲线。
 6. **横屏 UI 和 90° 旋转**：设备天然横屏或需要旋转安装时，界面和触摸
    映射一起旋转。
-7. **终端增强**：备用屏幕、UTF-8 子集（只嵌入用到的汉字位图）、复制
-   粘贴、`PgUp/PgDn` 键、屏幕尺寸变化时重排。
+7. **终端增强**：备用屏幕、UTF-8 宽字符排版、复制粘贴、`PgUp/PgDn` 键、
+   屏幕尺寸变化时重排。
 8. **启动方式**：提供 `init.rc` 服务示例、开机自动启动脚本和日志重定向。
 
 ## 源码结构
@@ -392,9 +403,12 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
 src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、可用区域
 src/calib.c      整屏“十”字触摸校准界面
-src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right / theme_accent）
-src/gfx.c        矩形/圆角/8x16 位图文字绘制（支持 clip 和原点偏移）
+src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right / theme_accent / wifi_backend / language）
+src/gfx.c        矩形/圆角、UTF-8 文字、8x16/16x16 位图绘制（支持 clip）
 src/font8x16.h   8x16 VGA 位图字体（来源见文件头）
+src/lang.c       语言状态、翻译回退和字形访问
+src/lang-zh_cn.c 中文翻译表（`lang-zh-cn` 编译开关控制）
+src/font_zh_cn.c GB2312 16x16 点阵字库（GNU Unifont 子集，生成文件）
 src/input.c      evdev 触摸屏扫描、protocol A/B 解析、坐标自动映射
 src/vt.c         终端屏幕、回滚历史、VT100/xterm 解析与渲染
 src/pty.c        pty + shell 子进程、窗口大小、信号清理
@@ -414,11 +428,14 @@ tests/test_calib.c 校准配置与画“十”检测单元测试
 scripts/build-musl.sh  使用 Debian arm64 musl 包构建二进制
 scripts/menuconfig.py  交互式构建配置（`make menuconfig`）
 scripts/gen_build_config.py  由 `.config` 生成 `src/build_config.h`
+scripts/gen_font_zh_cn.py    从 GNU Unifont 生成 GB2312 字库表（开发工具，构建不需要）
 ```
 
 ## 许可
 
 项目代码按 GPL-2.0 发布，见 `LICENSE`。内嵌的 8x16 字体来自 Linux 内核的
 `lib/fonts/font_8x16.c`（VGA BIOS/cpi2fnt 字体，DejaVu 修改为公有领域），
-详见 `docs/LICENSE.font`。预编译的 musl 版本静态链接了 MIT 许可的 musl
-libc。
+详见 `docs/LICENSE.font`。中文语言包使用的 GB2312 点阵字库取自 GNU Unifont，
+按 SIL OFL 1.1 / GPL-2+（含字体嵌入例外）发布，许可全文见
+`docs/licenses/UNIFONT-LICENSE.txt`。预编译的 musl 版本静态链接了 MIT 许可的
+musl libc。

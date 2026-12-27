@@ -5,6 +5,7 @@
 #include "sysinfo.h"
 #include "theme.h"
 #include "ui.h"
+#include "lang.h"
 #include "build_config.h"
 
 #include <errno.h>
@@ -19,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.25"
+#define FBDESK_VERSION "0.26"
 
 static volatile sig_atomic_t g_stop;
 
@@ -313,6 +314,10 @@ int main(int argc, char **argv)
         snprintf(hw.touch_summary, sizeof(hw.touch_summary), "disabled");
     }
 
+    if (cfg.has_language)
+        lang_set(cfg.language ? LANG_ZH_CN : LANG_EN);
+    else
+        lang_set(LANG_EN);
     ui_init(&ui, fb.gfx.w, fb.gfx.h, &hw);
     ui.persist = 1;
     if (cfg.has_lock_screen)

@@ -168,6 +168,16 @@ static int load_file(const char *path, struct FbdeskConfig *cfg)
                 cfg->has_wifi_backend = 1;
                 found = 1;
             }
+        } else if (strncmp(p, "language", 8) == 0) {
+            int v;
+            p += 8;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '=') p++;
+            if (sscanf(p, "%d", &v) == 1) {
+                cfg->language = v ? 1 : 0;
+                cfg->has_language = 1;
+                found = 1;
+            }
         }
     }
     fclose(f);
@@ -231,6 +241,8 @@ int config_save(const struct FbdeskConfig *cfg)
             fprintf(f, "theme_accent=0x%06x\n", cfg->theme_accent);
         if (cfg->has_wifi_backend)
             fprintf(f, "wifi_backend=%d\n", cfg->wifi_backend);
+        if (cfg->has_language)
+            fprintf(f, "language=%d\n", cfg->language ? 1 : 0);
         if (fclose(f) == 0)
             return 0;
     }
@@ -307,6 +319,15 @@ int config_update_wifi_backend(int backend)
     config_load(&c);
     c.has_wifi_backend = 1;
     c.wifi_backend = backend;
+    return config_save(&c);
+}
+
+int config_update_language(int language)
+{
+    struct FbdeskConfig c;
+    config_load(&c);
+    c.has_language = 1;
+    c.language = language ? 1 : 0;
     return config_save(&c);
 }
 

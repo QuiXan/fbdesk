@@ -55,7 +55,7 @@ CFLAGS="-std=gnu11 -Os -Wall -Wextra -Wno-unused-parameter
 
 rm -rf "$OBJ"
 mkdir -p "$OBJ"
-SRC=${SRC:-"src/gfx.c src/sysinfo.c src/vt.c src/pty.c src/config.c src/theme.c src/ui_kit.c src/home.c src/wifi.c src/keyboard.c src/terminal.c src/ui.c src/input.c src/fbdev.c src/calib.c src/main.c"}
+SRC=${SRC:-"src/gfx.c src/sysinfo.c src/vt.c src/pty.c src/config.c src/theme.c src/ui_kit.c src/home.c src/wifi.c src/keyboard.c src/terminal.c src/ui.c src/lang.c src/input.c src/fbdev.c src/calib.c src/main.c"}
 STATIC=${STATIC:-y}
 for f in $SRC; do
     # shellcheck disable=SC2086

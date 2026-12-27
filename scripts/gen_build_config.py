@@ -17,6 +17,7 @@ DEFAULTS = {
     "CONFIG_STATIC": "y",
     "CONFIG_APP_TERM": "y",
     "CONFIG_APP_KEYBOARD": "y",
+    "CONFIG_LANG_ZH_CN": "y",
     "CONFIG_DEFAULT_OFF_TIMEOUT": "60",
     "CONFIG_DEFAULT_LOCK_SCREEN": "y",
     "CONFIG_DEFAULT_BAR_HEIGHT": "7",
@@ -55,6 +56,7 @@ def normalize(cfg):
     cfg["CONFIG_STATIC"] = "y" if _bool(cfg.get("CONFIG_STATIC"), True) else "n"
     cfg["CONFIG_APP_TERM"] = "y" if _bool(cfg.get("CONFIG_APP_TERM"), True) else "n"
     cfg["CONFIG_APP_KEYBOARD"] = "y" if _bool(cfg.get("CONFIG_APP_KEYBOARD"), True) else "n"
+    cfg["CONFIG_LANG_ZH_CN"] = "y" if _bool(cfg.get("CONFIG_LANG_ZH_CN"), True) else "n"
     timeout = _int(cfg.get("CONFIG_DEFAULT_OFF_TIMEOUT"), 60, 0, 1800)
     if timeout != 0:
         timeout = min(OFF_TIMEOUTS[:-1], key=lambda x: abs(x - timeout))
@@ -111,6 +113,7 @@ def write_header(cfg, path=HEADER_PATH):
         "CONFIG_STATIC": _bool(cfg["CONFIG_STATIC"], True),
         "CONFIG_APP_TERM": _bool(cfg["CONFIG_APP_TERM"], True),
         "CONFIG_APP_KEYBOARD": _bool(cfg["CONFIG_APP_KEYBOARD"], True),
+        "CONFIG_LANG_ZH_CN": _bool(cfg["CONFIG_LANG_ZH_CN"], True),
         "CONFIG_DEFAULT_LOCK_SCREEN": _bool(cfg["CONFIG_DEFAULT_LOCK_SCREEN"], True),
     }
     lines = [
@@ -122,7 +125,7 @@ def write_header(cfg, path=HEADER_PATH):
         f"#define CONFIG_LIBC_GLIBC {1 if cfg['CONFIG_LIBC'] == 'glibc' else 0}",
     ]
     for key in ("CONFIG_STATIC", "CONFIG_APP_TERM", "CONFIG_APP_KEYBOARD",
-                "CONFIG_DEFAULT_LOCK_SCREEN"):
+                "CONFIG_LANG_ZH_CN", "CONFIG_DEFAULT_LOCK_SCREEN"):
         lines.append(f"#define {key} {1 if bools[key] else 0}")
     for key in ("CONFIG_DEFAULT_OFF_TIMEOUT", "CONFIG_DEFAULT_BAR_HEIGHT",
                 "CONFIG_DEFAULT_STATUS_MARGIN_LEFT",

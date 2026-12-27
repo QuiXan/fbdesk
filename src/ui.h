@@ -58,6 +58,7 @@ enum UiControl {
     CTL_TAB_OK,
     CTL_SET_DISPLAY,
     CTL_SET_SYSTEM,
+    CTL_SET_LANGUAGE,
     CTL_MARGIN_SLIDER,
     CTL_MARGIN_L_MINUS,
     CTL_MARGIN_L_PLUS,
@@ -179,6 +180,7 @@ struct Ui {
     struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
     struct Rect lock_switch_rect;
     struct Rect set_root_wifi, set_root_display, set_root_lock, set_root_system;
+    struct Rect set_root_language;
     struct Rect wifi_switch_rect;
     struct Rect wifi_backend_rect[WIFI_BACKEND_COUNT];
     struct Rect wifi_net_rect[WIFI_MAX_NETWORKS];

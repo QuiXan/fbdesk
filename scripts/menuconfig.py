@@ -71,10 +71,15 @@ def top_menu(stdscr, cfg):
         for key, label in items:
             menu.append((label, "--->"))
         libc = "( ) glibc   (X) musl" if cfg["CONFIG_LIBC"] == "musl" else "(X) glibc   ( ) musl"
+        lang = "[X] Chinese UI" if cfg["CONFIG_LANG_ZH_CN"] == "y" else "[ ] Chinese UI"
+        menu.append(("lang-zh-cn", lang))
         menu.append(("libc", libc))
         static = "[X]" if cfg["CONFIG_STATIC"] == "y" else "[ ]"
         menu.append(("static", static))
         menu.append(("save and exit", ""))
+        lang_i = len(items)
+        libc_i = len(items) + 1
+        static_i = len(items) + 2
         draw_frame(
             stdscr,
             "fbdesk configuration",
@@ -88,9 +93,11 @@ def top_menu(stdscr, cfg):
         elif key in (curses.KEY_DOWN, ord("j")):
             selected = (selected + 1) % len(menu)
         elif key in (curses.KEY_LEFT, curses.KEY_RIGHT):
-            if selected == len(items):
+            if selected == lang_i:
+                cfg["CONFIG_LANG_ZH_CN"] = "n" if cfg["CONFIG_LANG_ZH_CN"] == "y" else "y"
+            elif selected == libc_i:
                 cfg["CONFIG_LIBC"] = "glibc" if cfg["CONFIG_LIBC"] == "musl" else "musl"
-            elif selected == len(items) + 1:
+            elif selected == static_i:
                 cfg["CONFIG_STATIC"] = "n" if cfg["CONFIG_STATIC"] == "y" else "y"
         elif key in (ord("\n"), ord("\r"), ord(" "), curses.KEY_ENTER):
             if selected < len(items):
@@ -98,9 +105,11 @@ def top_menu(stdscr, cfg):
                     configs_menu(stdscr, cfg)
                 else:
                     apps_menu(stdscr, cfg)
-            elif selected == len(items):
+            elif selected == lang_i:
+                cfg["CONFIG_LANG_ZH_CN"] = "n" if cfg["CONFIG_LANG_ZH_CN"] == "y" else "y"
+            elif selected == libc_i:
                 cfg["CONFIG_LIBC"] = "glibc" if cfg["CONFIG_LIBC"] == "musl" else "musl"
-            elif selected == len(items) + 1:
+            elif selected == static_i:
                 cfg["CONFIG_STATIC"] = "n" if cfg["CONFIG_STATIC"] == "y" else "y"
             else:
                 return
@@ -199,7 +208,8 @@ def main():
         save_config(cfg)
         write_header(cfg)
         print(f"libc={cfg['CONFIG_LIBC']} static={cfg['CONFIG_STATIC']} "
-              f"terminal={cfg['CONFIG_APP_TERM']} keyboard={cfg['CONFIG_APP_KEYBOARD']}")
+              f"terminal={cfg['CONFIG_APP_TERM']} keyboard={cfg['CONFIG_APP_KEYBOARD']} "
+              f"zh_cn={cfg['CONFIG_LANG_ZH_CN']}")
         return
 
     cfg = load_config()

@@ -30,8 +30,13 @@ else
 GLIBC_LDFLAGS := $(TARGET_LDFLAGS)
 endif
 
+LANG_SRC   := src/lang.c
+ifeq ($(CONFIG_LANG_ZH_CN),y)
+LANG_SRC   += src/lang-zh_cn.c src/font_zh_cn.c
+endif
 UI_SRC     := src/gfx.c src/sysinfo.c src/vt.c src/pty.c src/config.c \
-              src/theme.c src/ui_kit.c src/home.c src/wifi.c src/keyboard.c src/terminal.c src/ui.c
+              src/theme.c src/ui_kit.c src/home.c src/wifi.c src/keyboard.c src/terminal.c src/ui.c \
+              $(LANG_SRC)
 TARGET_SRC := $(UI_SRC) src/input.c src/fbdev.c src/calib.c src/main.c
 
 .PHONY: all menuconfig musl sim test clean install
@@ -62,10 +67,10 @@ test: sim
 	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 		-o tests/test_input tests/test_input.c -lm
 	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
-		-o tests/test_vt tests/test_vt.c src/vt.c src/gfx.c
+		-o tests/test_vt tests/test_vt.c src/vt.c src/gfx.c $(LANG_SRC)
 	$(HOSTCC) -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter \
 		-o tests/test_calib tests/test_calib.c src/fbdev.c src/input.c \
-		src/gfx.c src/config.c src/theme.c -lm
+		src/gfx.c src/config.c src/theme.c $(LANG_SRC) -lm
 	./tests/test_input
 	./tests/test_vt
 	./tests/test_calib
