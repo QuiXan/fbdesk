@@ -462,6 +462,9 @@ int wifi_set_enabled(int backend, int on)
                 }
                 return 0;
             }
+            /* Do not fall back to `ip link down`: that makes the vendor
+             * supplicant exit and cannot bring it back on Android. */
+            return -1;
         }
         char *if_argv[] = { "ifconfig", (char *)wifi_interface(),
                             on ? "up" : "down", NULL };
