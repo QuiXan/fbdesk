@@ -105,10 +105,19 @@ void ui_kit_switch(struct Ui *ui, struct Gfx *g, int sx, int sy,
 static void power_button_draw(struct Ui *ui, struct Gfx *g,
                               const struct Rect *r, const char *label,
                               int disabled, int style, int selected,
-                              int radius)
+                              int radius, int large_text)
 {
     int bfs = max_int(1, ui->u + (ui->u >= 2 ? 1 : 0));
     uint32_t bg, fg;
+
+    if (large_text) {
+        /* Size the label as a percentage of the square button so the four
+         * power actions stay legible without relying on a fixed scale. */
+        bfs = max_int(1, r->h * 34 / (100 * 16));
+        while (bfs > 1 &&
+               gfx_text_width(label, bfs) > r->w - 16 * ui->u)
+            bfs--;
+    }
 
     if (disabled) {
         bg = theme_col(g, &fb_theme.control_dim);
@@ -136,12 +145,13 @@ void ui_kit_power_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
                          int selected)
 {
     power_button_draw(ui, g, r, label, disabled, style, selected,
-                      ui_radius(ui));
+                      ui_radius(ui), 0);
 }
 
 void ui_kit_power_button_square(struct Ui *ui, struct Gfx *g,
                                 const struct Rect *r, const char *label,
                                 int disabled, int style, int selected)
 {
-    power_button_draw(ui, g, r, label, disabled, style, selected, 0);
+    power_button_draw(ui, g, r, label, disabled, style, selected,
+                      ui_radius(ui), 1);
 }
