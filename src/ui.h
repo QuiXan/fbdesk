@@ -54,7 +54,14 @@ enum UiControl {
     CTL_TAB_CLOSE,
     CTL_TAB_ADD,
     CTL_TAB_CANCEL,
-    CTL_TAB_OK
+    CTL_TAB_OK,
+    CTL_SET_DISPLAY,
+    CTL_SET_SYSTEM,
+    CTL_MARGIN_SLIDER,
+    CTL_MARGIN_L_MINUS,
+    CTL_MARGIN_L_PLUS,
+    CTL_MARGIN_R_MINUS,
+    CTL_MARGIN_R_PLUS
 };
 
 struct KeyDef {
@@ -87,6 +94,10 @@ struct Ui {
     int power_menu;          /* 0 none, 1 power menu, 2/3 confirm reboot/off */
     int power_action;        /* 1 reboot, 2 power off; main executes it */
     int lockscreen_enabled;  /* 0 = skip lock screen on startup and idle */
+    int settings_page;       /* 0 root, 1 display, 2 system */
+    int status_margin_left;  /* percent added on the left of status content */
+    int status_margin_right; /* percent added on the right of status content */
+    int margin_drag_side;    /* 0 left, 1 right, selected by nearest handle */
     int kb_visible;
     int kb_page;             /* 0 = letters, 1 = symbols */
     int shift, ctrl, alt;
@@ -132,10 +143,16 @@ struct Ui {
     struct Rect br_minus_rect, br_plus_rect, slider_rect;
     struct Rect bar_minus_rect, bar_plus_rect, bar_slider_rect;
     int bar_slider_x0, bar_slider_x1;
+    struct Rect margin_slider_rect;
+    struct Rect margin_left_minus, margin_left_plus;
+    struct Rect margin_right_minus, margin_right_plus;
+    int margin_slider_x0, margin_slider_x1;
     struct Rect timeout_rect;
     struct Rect batt_rect;
     struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
     struct Rect lock_switch_rect;
+    struct Rect set_root_display, set_root_lock, set_root_system;
+    struct Rect set_card[4];  /* display page: brightness, timeout, bar, margin */
     int slider_x0, slider_x1;
     int timeout_x0, timeout_x1, timeout_y, timeout_h;
     int term_text_top, term_text_bottom;

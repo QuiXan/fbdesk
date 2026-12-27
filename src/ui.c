@@ -269,18 +269,19 @@ static void mark_lock_slider(struct Ui *ui)
                   ui->lock_track_w + 4, ui->lock_track_h + 4);
 }
 
-static void mark_brightness_panel(struct Ui *ui)
+static void mark_display_card(struct Ui *ui, int idx)
 {
-    int top = ui->status_h + ui->header_h + 24 * ui->u;
-    ui_mark_dirty(ui, 0, top, ui->w, 82 * ui->u);
-}
+    struct Rect r;
 
-static void mark_bar_height_row(struct Ui *ui)
-{
-    if (ui->bar_minus_rect.h <= 0)
+    if (idx < 0 || idx > 3)
         return;
-    ui_mark_dirty(ui, 0, ui->bar_minus_rect.y - 28 * ui->u, ui->w,
-                  28 * ui->u + ui->bar_minus_rect.h + 10 * ui->u);
+    r = ui->set_card[idx];
+    if (r.w <= 0) {
+        ui_mark_all(ui);
+        return;
+    }
+    ui_mark_dirty(ui, r.x - 2 * ui->u, r.y - 2 * ui->u,
+                  r.w + 4 * ui->u, r.h + 4 * ui->u);
 }
 
 /* The home icons draw a pressed border outside their rect; only repaint the
@@ -755,6 +756,8 @@ void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
     int count = ui->tab_count, active = ui->active_tab;
     int persist = ui->persist, lock = ui->lockscreen_enabled;
     int bar = ui->bar_height, timeout = ui->off_timeout;
+    int margin_l = ui->status_margin_left;
+    int margin_r = ui->status_margin_right;
     struct BrightnessInfo bright = ui->sys.bright;
 
     memcpy(saved, ui->tabs, sizeof(saved));
@@ -765,6 +768,8 @@ void ui_reinit_preserving_term(struct Ui *ui, int w, int h,
     ui->persist = persist;
     ui->lockscreen_enabled = lock;
     ui_set_bar_height(ui, bar);
+    ui->status_margin_left = margin_l;
+    ui->status_margin_right = margin_r;
     ui->off_timeout = timeout;
     if (bright.available)
         ui->sys.bright = bright;
@@ -956,6 +961,8 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     uint32_t fg = col(g, 220, 228, 236);
     int icon_x, icon_y, text_w, btxt_x;
     int time_x, time_w, ip_ts, ip_w, free_x0, free_x1;
+    int margin_l = ui->w * ui->status_margin_left / 100;
+    int margin_r = ui->w * ui->status_margin_right / 100;
     const char *ips;
     char btxt[32];
     int level = -1, charging = 0;
@@ -976,7 +983,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
     } else {
         snprintf(btxt, sizeof(btxt), "AC");
     }
-    icon_x = ui->w - 16 * u - 33 * u;
+    icon_x = ui->w - 16 * u - 33 * u - margin_r;
     icon_y = (ui->status_h - 15 * u) / 2;
     text_w = gfx_text_width(btxt, ts);
     btxt_x = icon_x - 8 * u - text_w;
@@ -991,7 +998,7 @@ static void draw_status(struct Ui *ui, struct Gfx *g)
      * screen. */
     if (ui->screen == SCR_LOCK)
         return;
-    time_x = 16 * u;
+    time_x = 16 * u + margin_l;
     time_w = gfx_text_width(ui->clock, ts);
     gfx_text(g, time_x, ty, ui->clock, ts, fg);
 
@@ -1477,53 +1484,181 @@ static void draw_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
              label, fs, fg);
 }
 
-static void render_settings(struct Ui *ui, struct Gfx *g)
+static void draw_settings_card(struct Ui *ui, struct Gfx *g,
+                               const struct Rect *r, int active)
+{
+    int rad = max_int(8, 8 * ui->u);
+    int bw = max_int(2, ui->u);
+    uint32_t border = active ? col(g, 56, 124, 235) : col(g, 48, 63, 82);
+    uint32_t bg = col(g, 24, 33, 45);
+
+    gfx_round_rect(g, r->x, r->y, r->w, r->h, rad, border);
+    gfx_round_rect(g, r->x + bw, r->y + bw, r->w - 2 * bw,
+                   r->h - 2 * bw, max_int(4, rad - bw), bg);
+}
+
+static void draw_switch(struct Ui *ui, struct Gfx *g, int sx, int sy,
+                        int sw, int sh, int on)
+{
+    int knob = 16 * ui->u;
+    int rad = max_int(4, 2 * ui->u);
+    int kx;
+
+    if (on) {
+        gfx_round_rect(g, sx, sy, sw, sh, rad, col(g, 56, 124, 235));
+        kx = sx + sw - knob - 2 * ui->u;
+    } else {
+        gfx_round_rect(g, sx, sy, sw, sh, rad, col(g, 45, 59, 76));
+        kx = sx + 2 * ui->u;
+    }
+    gfx_round_rect(g, kx, sy + 2 * ui->u, knob, knob, rad,
+                   on ? col(g, 238, 243, 248) : col(g, 160, 170, 180));
+}
+
+static void draw_settings_row_value(struct Ui *ui, struct Gfx *g,
+                                   const struct Rect *card, int fs,
+                                   const char *text, int chevron)
 {
     int u = ui->u;
-    int x0 = 20 * u;
+    int right = card->x + card->w - 10 * u;
+    int w = gfx_text_width(text, fs);
+    int ty = card->y + (card->h - 16 * fs) / 2;
+    uint32_t dim = col(g, 170, 183, 197);
+
+    if (chevron) {
+        int cw = gfx_text_width(">", u);
+        int cx = right - cw;
+        gfx_text(g, cx, card->y + (card->h - 16 * u) / 2, ">", u,
+                 col(g, 110, 175, 255));
+        right = cx - 8 * u;
+    }
+    if (w + 8 * u < right - (card->x + 10 * u))
+        gfx_text(g, right - w, ty, text, fs, dim);
+}
+
+static void render_settings_root(struct Ui *ui, struct Gfx *g)
+{
+    int u = ui->u;
+    int x0 = 16 * u;
     int y = ui->status_h + ui->header_h + 24 * u;
-    int th = SLIDER_TH_U * u;
-    int row_y, track_x0, track_x1, track_w, fillw, knob_x;
+    int card_h = 56 * u, gap = 10 * u;
+    int w = ui->w - 2 * x0;
+    int fs = max_int(1, u - 1);
+    char val[64];
+    char btxt[16];
+    uint32_t fg = col(g, 226, 234, 242);
+
+    ui->set_root_display.x = x0;
+    ui->set_root_display.y = y;
+    ui->set_root_display.w = w;
+    ui->set_root_display.h = card_h;
+    y += card_h + gap;
+    ui->set_root_lock.x = x0;
+    ui->set_root_lock.y = y;
+    ui->set_root_lock.w = w;
+    ui->set_root_lock.h = card_h;
+    y += card_h + gap;
+    ui->set_root_system.x = x0;
+    ui->set_root_system.y = y;
+    ui->set_root_system.w = w;
+    ui->set_root_system.h = card_h;
+
+    draw_settings_card(ui, g, &ui->set_root_display,
+                       ui->active_ctl == CTL_SET_DISPLAY);
+    gfx_text(g, ui->set_root_display.x + 10 * u,
+             ui->set_root_display.y + (card_h - 16 * u) / 2,
+             "display", u, fg);
+    if (ui->sys.bright.available)
+        snprintf(btxt, sizeof(btxt), "%d/%d",
+                 ui->sys.bright.raw, ui->sys.bright.max);
+    else
+        snprintf(btxt, sizeof(btxt), "n/a");
+    snprintf(val, sizeof(val), "%s  %s", btxt,
+             timeout_labels[timeout_index(ui->off_timeout)]);
+    draw_settings_row_value(ui, g, &ui->set_root_display, fs, val, 1);
+
+    draw_settings_card(ui, g, &ui->set_root_lock,
+                       ui->active_ctl == CTL_LOCKSWITCH);
+    gfx_text(g, ui->set_root_lock.x + 10 * u,
+             ui->set_root_lock.y + (card_h - 16 * u) / 2,
+             "lock screen", u, fg);
+    {
+        int sw = 42 * u, sh = 20 * u;
+        int sx = ui->set_root_lock.x + ui->set_root_lock.w - 10 * u - sw;
+        int sy = ui->set_root_lock.y + (card_h - sh) / 2;
+        ui->lock_switch_rect.x = sx;
+        ui->lock_switch_rect.y = sy;
+        ui->lock_switch_rect.w = sw;
+        ui->lock_switch_rect.h = sh;
+        draw_switch(ui, g, sx, sy, sw, sh, ui->lockscreen_enabled);
+    }
+
+    draw_settings_card(ui, g, &ui->set_root_system,
+                       ui->active_ctl == CTL_SET_SYSTEM);
+    gfx_text(g, ui->set_root_system.x + 10 * u,
+             ui->set_root_system.y + (card_h - 16 * u) / 2,
+             "system", u, fg);
+    draw_settings_row_value(ui, g, &ui->set_root_system, fs,
+                            "diagnostics", 1);
+}
+
+static void render_settings_display(struct Ui *ui, struct Gfx *g)
+{
+    int u = ui->u;
+    int x0 = 16 * u, cp = 10 * u, th = SLIDER_TH_U * u, gap = 8 * u;
+    int w = ui->w - 2 * x0;
+    int y = ui->status_h + ui->header_h + 24 * u;
     int avail = ui->sys.bright.available;
     int raw = avail ? ui->sys.bright.raw : 0;
     int max = ui->sys.bright.max;
-    int fs = max_int(1, u);
-    int ls, rad;
-    int i, n;
-    int to_row_y, seg_gap, seg_w, cur_idx, span;
+    int ls = max_int(1, u - 1);
+    int inner_x, right, row_y, track_x0, track_x1, track_w, fillw, knob_x;
+    int card_h, cur_idx, seg_gap, seg_w, span, i;
+    struct Rect r;
     char val[32];
-    char lines[10][320];
     uint32_t fg = col(g, 226, 234, 242);
     uint32_t dim = col(g, 170, 183, 197);
     uint32_t accent = col(g, 110, 175, 255);
+    int bright_active = ui->active_ctl == CTL_BR_MINUS ||
+                        ui->active_ctl == CTL_BR_PLUS ||
+                        ui->active_ctl == CTL_SLIDER;
+    int bar_active = ui->active_ctl == CTL_BAR_MINUS ||
+                     ui->active_ctl == CTL_BAR_PLUS ||
+                     ui->active_ctl == CTL_BAR_SLIDER;
+    int margin_active = ui->active_ctl == CTL_MARGIN_SLIDER ||
+                        ui->active_ctl == CTL_MARGIN_L_MINUS ||
+                        ui->active_ctl == CTL_MARGIN_L_PLUS ||
+                        ui->active_ctl == CTL_MARGIN_R_MINUS ||
+                        ui->active_ctl == CTL_MARGIN_R_PLUS;
 
-    gfx_fill(g, 0, ui->status_h, ui->w, ui->h - ui->status_h,
-             col(g, 18, 25, 34));
-    draw_header(ui, g, "setting", 0);
-
-    gfx_text(g, x0, y, "brightness", u, fg);
+    /* brightness card */
+    inner_x = x0 + cp;
+    right = x0 + w - cp;
+    r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
+    ui->set_card[0] = r;
+    draw_settings_card(ui, g, &r, bright_active);
+    gfx_text(g, inner_x, y + cp, "brightness", u, fg);
     if (avail)
         snprintf(val, sizeof(val), "%d/%d", raw, max);
     else
         snprintf(val, sizeof(val), "n/a");
-    gfx_text(g, ui->w - x0 - gfx_text_width(val, u), y, val, u,
+    gfx_text(g, right - gfx_text_width(val, u), y + cp, val, u,
              avail ? accent : dim);
-
-    row_y = y + 28 * u;
-    /* Square brightness buttons; side = slider thickness. */
-    ui->br_minus_rect.x = x0;
+    row_y = y + cp + 24 * u;
+    ui->br_minus_rect.x = inner_x;
     ui->br_minus_rect.y = row_y;
     ui->br_minus_rect.w = th;
     ui->br_minus_rect.h = th;
-    ui->br_plus_rect.x = ui->w - x0 - th;
+    ui->br_plus_rect.x = right - th;
     ui->br_plus_rect.y = row_y;
     ui->br_plus_rect.w = th;
     ui->br_plus_rect.h = th;
-    draw_button(ui, g, &ui->br_minus_rect, "-", ui->active_ctl == CTL_BR_MINUS);
-    draw_button(ui, g, &ui->br_plus_rect, "+", ui->active_ctl == CTL_BR_PLUS);
-
-    track_x0 = x0 + th + 12 * u;
-    track_x1 = ui->w - x0 - th - 12 * u;
+    draw_button(ui, g, &ui->br_minus_rect, "-",
+                ui->active_ctl == CTL_BR_MINUS);
+    draw_button(ui, g, &ui->br_plus_rect, "+",
+                ui->active_ctl == CTL_BR_PLUS);
+    track_x0 = inner_x + th + 12 * u;
+    track_x1 = right - th - 12 * u;
     ui->slider_x0 = track_x0;
     ui->slider_x1 = track_x1;
     ui->slider_rect.x = track_x0;
@@ -1539,109 +1674,215 @@ static void render_settings(struct Ui *ui, struct Gfx *g)
         draw_flat_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
                          u, col(g, 238, 243, 248));
     } else {
-        rad = max_int(4, u * 2);
-        gfx_round_rect(g, track_x0, row_y, track_w, th, rad,
+        gfx_round_rect(g, track_x0, row_y, track_w, th, max_int(4, 2 * u),
                        col(g, 31, 45, 61));
     }
+    y += 68 * u + gap;
 
-    /* Second setting: screen-off timeout, a 7-stop segmented slider. */
-    y = row_y + th + 28 * u;
-    gfx_text(g, x0, y, "screen off", u, fg);
+    /* screen off card */
+    card_h = 68 * u + 8 * u + 16 * ls;
+    r.x = x0; r.y = y; r.w = w; r.h = card_h;
+    ui->set_card[1] = r;
+    draw_settings_card(ui, g, &r, ui->active_ctl == CTL_TIMEOUT);
+    gfx_text(g, inner_x, y + cp, "screen off", u, fg);
     cur_idx = timeout_index(ui->off_timeout);
-    gfx_text(g, ui->w - x0 - gfx_text_width(timeout_labels[cur_idx], u), y,
-             timeout_labels[cur_idx], u, accent);
-    to_row_y = y + 28 * u;
-    span = ui->w - 2 * x0;
+    gfx_text(g, right - gfx_text_width(timeout_labels[cur_idx], u),
+             y + cp, timeout_labels[cur_idx], u, accent);
+    row_y = y + cp + 24 * u;
+    span = w - 2 * cp;
     seg_gap = max_int(4, 2 * u);
     seg_w = (span - seg_gap * (TIMEOUT_STOPS - 1)) / TIMEOUT_STOPS;
-    rad = max_int(4, 2 * u);
-    ls = max_int(1, u - 1);
-    ui->timeout_x0 = x0;
-    ui->timeout_x1 = ui->w - x0;
-    ui->timeout_y = to_row_y;
+    ui->timeout_x0 = inner_x;
+    ui->timeout_x1 = right;
+    ui->timeout_y = row_y;
     ui->timeout_h = th;
-    ui->timeout_rect.x = x0;
-    ui->timeout_rect.y = to_row_y;
+    ui->timeout_rect.x = inner_x;
+    ui->timeout_rect.y = row_y;
     ui->timeout_rect.w = span;
     ui->timeout_rect.h = th + 8 * u + 16 * ls;
     for (i = 0; i < TIMEOUT_STOPS; i++) {
-        int sx = x0 + i * (seg_w + seg_gap);
+        int sx = inner_x + i * (seg_w + seg_gap);
         uint32_t sc = (i == cur_idx) ? col(g, 56, 124, 235) :
                                       col(g, 45, 59, 76);
-        gfx_round_rect(g, sx, to_row_y, seg_w, th, rad, sc);
-        text_center(g, sx + seg_w / 2, to_row_y + th + 8 * u,
-                    timeout_labels[i], ls,
-                    i == cur_idx ? fg : dim);
+        gfx_round_rect(g, sx, row_y, seg_w, th, max_int(4, 2 * u), sc);
+        text_center(g, sx + seg_w / 2, row_y + th + 8 * u,
+                    timeout_labels[i], ls, i == cur_idx ? fg : dim);
     }
-    y = to_row_y + th + 8 * u + 16 * ls + 24 * u;
-    gfx_text(g, x0, y, "lock screen", u, fg);
-    {
-        int sw = 42 * u, sh = 20 * u, knob = 16 * u;
-        int sx = ui->w - x0 - sw, sy = y, kx;
-        int rad = max_int(4, 2 * u);
+    y += card_h + gap;
 
-        ui->lock_switch_rect.x = sx;
-        ui->lock_switch_rect.y = sy;
-        ui->lock_switch_rect.w = sw;
-        ui->lock_switch_rect.h = sh;
-        if (ui->lockscreen_enabled) {
-            gfx_round_rect(g, sx, sy, sw, sh, rad, col(g, 56, 124, 235));
-            kx = sx + sw - knob - 2 * u;
-        } else {
-            gfx_round_rect(g, sx, sy, sw, sh, rad, col(g, 45, 59, 76));
-            kx = sx + 2 * u;
-        }
-        gfx_round_rect(g, kx, sy + 2 * u, knob, knob, rad,
-                       ui->lockscreen_enabled ? col(g, 238, 243, 248) :
-                                               col(g, 160, 170, 180));
-    }
-    y += 20 * u + 24 * u;
+    /* bar height card */
+    r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
+    ui->set_card[2] = r;
+    draw_settings_card(ui, g, &r, bar_active);
+    gfx_text(g, inner_x, y + cp, "bar height", u, fg);
     {
         int pct = ui->bar_height;
-
-        if (pct < BAR_HEIGHT_MIN)
-            pct = BAR_HEIGHT_MIN;
-        if (pct > BAR_HEIGHT_MAX)
-            pct = BAR_HEIGHT_MAX;
-        gfx_text(g, x0, y, "bar height", u, fg);
+        if (pct < BAR_HEIGHT_MIN) pct = BAR_HEIGHT_MIN;
+        if (pct > BAR_HEIGHT_MAX) pct = BAR_HEIGHT_MAX;
         snprintf(val, sizeof(val), "%d%%", pct);
-        gfx_text(g, ui->w - x0 - gfx_text_width(val, u), y, val, u, accent);
-        row_y = y + 24 * u;
-        ui->bar_minus_rect.x = x0;
-        ui->bar_minus_rect.y = row_y;
-        ui->bar_minus_rect.w = th;
-        ui->bar_minus_rect.h = th;
-        ui->bar_plus_rect.x = ui->w - x0 - th;
-        ui->bar_plus_rect.y = row_y;
-        ui->bar_plus_rect.w = th;
-        ui->bar_plus_rect.h = th;
-        draw_button(ui, g, &ui->bar_minus_rect, "-",
-                    ui->active_ctl == CTL_BAR_MINUS);
-        draw_button(ui, g, &ui->bar_plus_rect, "+",
-                    ui->active_ctl == CTL_BAR_PLUS);
-        track_x0 = x0 + th + 12 * u;
-        track_x1 = ui->w - x0 - th - 12 * u;
-        ui->bar_slider_x0 = track_x0;
-        ui->bar_slider_x1 = track_x1;
-        ui->bar_slider_rect.x = track_x0;
-        ui->bar_slider_rect.y = row_y;
-        ui->bar_slider_rect.w = track_x1 - track_x0;
-        ui->bar_slider_rect.h = th;
-        track_w = track_x1 - track_x0;
-        knob_x = track_x0;
-        if (track_w > th)
-            knob_x = track_x0 + (track_w - th) *
-                               (pct - BAR_HEIGHT_MIN) /
-                               (BAR_HEIGHT_MAX - BAR_HEIGHT_MIN);
-        fillw = knob_x + th - track_x0;
-        draw_flat_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
-                         u, col(g, 238, 243, 248));
-        y = row_y + th + 20 * u;
+        gfx_text(g, right - gfx_text_width(val, u), y + cp, val, u, accent);
     }
-    gfx_text(g, x0, y, "system", fs, accent);
-    y += 20 * fs + 4 * fs;
+    row_y = y + cp + 24 * u;
+    ui->bar_minus_rect.x = inner_x;
+    ui->bar_minus_rect.y = row_y;
+    ui->bar_minus_rect.w = th;
+    ui->bar_minus_rect.h = th;
+    ui->bar_plus_rect.x = right - th;
+    ui->bar_plus_rect.y = row_y;
+    ui->bar_plus_rect.w = th;
+    ui->bar_plus_rect.h = th;
+    draw_button(ui, g, &ui->bar_minus_rect, "-",
+                ui->active_ctl == CTL_BAR_MINUS);
+    draw_button(ui, g, &ui->bar_plus_rect, "+",
+                ui->active_ctl == CTL_BAR_PLUS);
+    track_x0 = inner_x + th + 12 * u;
+    track_x1 = right - th - 12 * u;
+    ui->bar_slider_x0 = track_x0;
+    ui->bar_slider_x1 = track_x1;
+    ui->bar_slider_rect.x = track_x0;
+    ui->bar_slider_rect.y = row_y;
+    ui->bar_slider_rect.w = track_x1 - track_x0;
+    ui->bar_slider_rect.h = th;
+    track_w = track_x1 - track_x0;
+    knob_x = track_x0;
+    if (track_w > th)
+        knob_x = track_x0 + (track_w - th) *
+                           (ui->bar_height - BAR_HEIGHT_MIN) /
+                           (BAR_HEIGHT_MAX - BAR_HEIGHT_MIN);
+    fillw = knob_x + th - track_x0;
+    draw_flat_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
+                     u, col(g, 238, 243, 248));
+    y += 68 * u + gap;
 
-    n = 0;
+    /* status bar margin card */
+    r.x = x0; r.y = y; r.w = w; r.h = 68 * u;
+    ui->set_card[3] = r;
+    draw_settings_card(ui, g, &r, margin_active);
+    gfx_text(g, inner_x, y + cp, "status margin", u, fg);
+    snprintf(val, sizeof(val), "L%d%% R%d%%", ui->status_margin_left,
+             ui->status_margin_right);
+    gfx_text(g, right - gfx_text_width(val, u), y + cp, val, u, accent);
+    row_y = y + cp + 24 * u;
+    ui->margin_left_minus.x = inner_x;
+    ui->margin_left_minus.y = row_y;
+    ui->margin_left_minus.w = th;
+    ui->margin_left_minus.h = th;
+    ui->margin_left_plus.x = inner_x + th + 4 * u;
+    ui->margin_left_plus.y = row_y;
+    ui->margin_left_plus.w = th;
+    ui->margin_left_plus.h = th;
+    ui->margin_right_plus.x = right - th;
+    ui->margin_right_plus.y = row_y;
+    ui->margin_right_plus.w = th;
+    ui->margin_right_plus.h = th;
+    ui->margin_right_minus.x = right - 2 * th - 4 * u;
+    ui->margin_right_minus.y = row_y;
+    ui->margin_right_minus.w = th;
+    ui->margin_right_minus.h = th;
+    draw_button(ui, g, &ui->margin_left_minus, "-",
+                ui->active_ctl == CTL_MARGIN_L_MINUS);
+    draw_button(ui, g, &ui->margin_left_plus, "+",
+                ui->active_ctl == CTL_MARGIN_L_PLUS);
+    draw_button(ui, g, &ui->margin_right_minus, "-",
+                ui->active_ctl == CTL_MARGIN_R_MINUS);
+    draw_button(ui, g, &ui->margin_right_plus, "+",
+                ui->active_ctl == CTL_MARGIN_R_PLUS);
+
+    track_x0 = inner_x + 2 * th + 4 * u + 8 * u;
+    track_x1 = right - 2 * th - 4 * u - 8 * u;
+    if (track_x1 <= track_x0 + th) {
+        track_x0 = inner_x;
+        track_x1 = right;
+    }
+    ui->margin_slider_x0 = track_x0;
+    ui->margin_slider_x1 = track_x1;
+    ui->margin_slider_rect.x = track_x0;
+    ui->margin_slider_rect.y = row_y;
+    ui->margin_slider_rect.w = track_x1 - track_x0;
+    ui->margin_slider_rect.h = th;
+    track_w = track_x1 - track_x0;
+    gfx_round_rect(g, track_x0, row_y, track_w, th, max_int(4, 2 * u),
+                   col(g, 31, 45, 61));
+    if (track_w > th) {
+        int half = (track_w - th) / 2;
+        int lk = track_x0 + half * ui->status_margin_left /
+                             STATUS_MARGIN_MAX;
+        int rk = track_x1 - th - half * ui->status_margin_right /
+                                    STATUS_MARGIN_MAX;
+        int lw = lk + th - track_x0;
+        int rw = track_x1 - rk;
+        if (lw > 0)
+            gfx_round_rect(g, track_x0, row_y, lw, th, max_int(4, 2 * u),
+                           col(g, 56, 124, 235));
+        if (rw > 0)
+            gfx_round_rect(g, rk, row_y, rw, th, max_int(4, 2 * u),
+                           col(g, 56, 124, 235));
+        gfx_round_rect(g, lk, row_y, th, th, max_int(4, 2 * u),
+                       col(g, 238, 243, 248));
+        gfx_round_rect(g, rk, row_y, th, th, max_int(4, 2 * u),
+                       col(g, 238, 243, 248));
+    }
+}
+
+static int wrapped_line_count(const char *s, int maxw, int scale)
+{
+    char buf[384];
+    size_t len = strlen(s), pos = 0;
+    int lines = 0;
+
+    while (pos < len) {
+        size_t best = pos, i = pos;
+        while (i < len) {
+            size_t j = i;
+            while (j < len && s[j] == ' ')
+                j++;
+            while (j < len && s[j] != ' ')
+                j++;
+            if (j == i || j - pos >= sizeof(buf))
+                break;
+            memcpy(buf, s + pos, j - pos);
+            buf[j - pos] = 0;
+            if (gfx_text_width(buf, scale) > maxw)
+                break;
+            best = j;
+            i = j;
+        }
+        if (best == pos) {
+            size_t k = pos + 1;
+            while (k <= len && k - pos < sizeof(buf)) {
+                memcpy(buf, s + pos, k - pos);
+                buf[k - pos] = 0;
+                if (gfx_text_width(buf, scale) > maxw)
+                    break;
+                k++;
+            }
+            best = k - 1;
+            if (best <= pos)
+                best = pos + 1;
+            if (best > len)
+                best = len;
+        }
+        lines++;
+        pos = best;
+        while (pos < len && s[pos] == ' ')
+            pos++;
+    }
+    return lines ? lines : 1;
+}
+
+static void render_settings_system(struct Ui *ui, struct Gfx *g)
+{
+    int u = ui->u;
+    int x0 = 16 * u, cp = 10 * u;
+    int w = ui->w - 2 * x0;
+    int y = ui->status_h + ui->header_h + 24 * u;
+    int fs = max_int(1, u);
+    int avail = ui->sys.bright.available;
+    int i, n = 0, lines_n = 0, card_h;
+    char lines[10][320];
+    struct Rect r;
+    uint32_t dim = col(g, 170, 183, 197);
+
     snprintf(lines[n++], sizeof(lines[0]), "display  %dx%d %dbpp  %.31s",
              ui->hw.fb_w, ui->hw.fb_h, ui->hw.fb_bpp, ui->hw.fb_id);
     if (ui->hw.touch_present)
@@ -1671,7 +1912,29 @@ static void render_settings(struct Ui *ui, struct Gfx *g)
         snprintf(lines[n++], sizeof(lines[0]), "network  none");
 
     for (i = 0; i < n; i++)
-        y = draw_wrapped(g, x0, y, ui->w - 2 * x0, lines[i], fs, dim);
+        lines_n += wrapped_line_count(lines[i], w - 2 * cp, fs);
+    card_h = 2 * cp + lines_n * 20 * fs;
+    r.x = x0; r.y = y; r.w = w; r.h = card_h;
+    draw_settings_card(ui, g, &r, 0);
+    y += cp;
+    for (i = 0; i < n; i++)
+        y = draw_wrapped(g, x0 + cp, y, w - 2 * cp, lines[i], fs, dim);
+}
+
+static void render_settings(struct Ui *ui, struct Gfx *g)
+{
+    const char *title = ui->settings_page == 1 ? "display" :
+                        ui->settings_page == 2 ? "system" : "setting";
+
+    gfx_fill(g, 0, ui->status_h, ui->w, ui->h - ui->status_h,
+             col(g, 18, 25, 34));
+    draw_header(ui, g, title, 0);
+    if (ui->settings_page == 1)
+        render_settings_display(ui, g);
+    else if (ui->settings_page == 2)
+        render_settings_system(ui, g);
+    else
+        render_settings_root(ui, g);
 }
 
 static void draw_power_button(struct Ui *ui, struct Gfx *g,
@@ -2009,8 +2272,8 @@ static void set_brightness_raw(struct Ui *ui, int raw)
     if (raw == ui->sys.bright.raw)
         return;
     sysinfo_set_brightness_raw(&ui->sys, raw);
-    if (ui->screen == SCR_SETTINGS)
-        mark_brightness_panel(ui);
+    if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
+        mark_display_card(ui, 0);
 }
 
 static void set_brightness_from_x(struct Ui *ui, int x)
@@ -2084,8 +2347,86 @@ static void set_off_timeout(struct Ui *ui, int sec)
     if (ui->off_timeout == sec)
         return;
     ui->off_timeout = sec;
-    if (ui->screen == SCR_SETTINGS)
-        ui_mark_all(ui);
+    if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
+        mark_display_card(ui, 1);
+}
+
+static int margin_half_span(const struct Ui *ui)
+{
+    int span = ui->margin_slider_x1 - ui->margin_slider_x0;
+    int th = SLIDER_TH_U * ui->u;
+
+    if (span <= th)
+        return 0;
+    return (span - th) / 2;
+}
+
+static int margin_knob_x(const struct Ui *ui, int side)
+{
+    int th = SLIDER_TH_U * ui->u;
+    int half = margin_half_span(ui);
+
+    if (side == 0)
+        return ui->margin_slider_x0 + half * ui->status_margin_left /
+                                      STATUS_MARGIN_MAX;
+    return ui->margin_slider_x1 - th - half * ui->status_margin_right /
+                                   STATUS_MARGIN_MAX;
+}
+
+static int margin_pick_side(const struct Ui *ui, int x)
+{
+    int th = SLIDER_TH_U * ui->u;
+    int lx = margin_knob_x(ui, 0) + th / 2;
+    int rx = margin_knob_x(ui, 1) + th / 2;
+    int dl = abs(x - lx), dr = abs(x - rx);
+
+    if (dl != dr)
+        return dl < dr ? 0 : 1;
+    return x < (ui->margin_slider_x0 + ui->margin_slider_x1) / 2 ? 0 : 1;
+}
+
+static void set_status_margin_side(struct Ui *ui, int side, int percent)
+{
+    if (percent < STATUS_MARGIN_MIN)
+        percent = STATUS_MARGIN_MIN;
+    if (percent > STATUS_MARGIN_MAX)
+        percent = STATUS_MARGIN_MAX;
+    if (side == 0) {
+        if (percent == ui->status_margin_left)
+            return;
+        ui->status_margin_left = percent;
+    } else {
+        if (percent == ui->status_margin_right)
+            return;
+        ui->status_margin_right = percent;
+    }
+    ui_mark_dirty(ui, 0, 0, ui->w, ui->status_h);
+    if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
+        mark_display_card(ui, 3);
+}
+
+static void set_status_margin_from_x(struct Ui *ui, int side, int x)
+{
+    int th = SLIDER_TH_U * ui->u;
+    int half = margin_half_span(ui);
+    int percent;
+
+    if (half <= 0)
+        return;
+    if (side == 0) {
+        int knob_x = x - th / 2;
+        if (knob_x < ui->margin_slider_x0)
+            knob_x = ui->margin_slider_x0;
+        percent = (knob_x - ui->margin_slider_x0) *
+                  STATUS_MARGIN_MAX / half;
+    } else {
+        int knob_x = x - th / 2;
+        int max_x = ui->margin_slider_x1 - th;
+        if (knob_x > max_x)
+            knob_x = max_x;
+        percent = (max_x - knob_x) * STATUS_MARGIN_MAX / half;
+    }
+    set_status_margin_side(ui, side, percent);
 }
 
 static void set_timeout_from_x(struct Ui *ui, int x)
@@ -2411,47 +2752,88 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         ui_mark_all(ui);
         return;
     }
+    if (ui->settings_page == 0) {
+        if (rect_contains(&ui->set_root_display, x, y)) {
+            ui->active_ctl = CTL_SET_DISPLAY;
+            ui_mark_all(ui);
+        } else if (rect_contains(&ui->set_root_lock, x, y) ||
+                   rect_contains(&ui->lock_switch_rect, x, y)) {
+            ui->active_ctl = CTL_LOCKSWITCH;
+            ui_mark_all(ui);
+        } else if (rect_contains(&ui->set_root_system, x, y)) {
+            ui->active_ctl = CTL_SET_SYSTEM;
+            ui_mark_all(ui);
+        }
+        return;
+    }
+    if (ui->settings_page != 1)
+        return;
     if (rect_contains(&ui->br_minus_rect, x, y)) {
         ui->active_ctl = CTL_BR_MINUS;
-        mark_brightness_panel(ui);
+        mark_display_card(ui, 0);
         return;
     }
     if (rect_contains(&ui->br_plus_rect, x, y)) {
         ui->active_ctl = CTL_BR_PLUS;
-        mark_brightness_panel(ui);
+        mark_display_card(ui, 0);
         return;
     }
     if (rect_contains(&ui->slider_rect, x, y)) {
         ui->active_ctl = CTL_SLIDER;
         ui->slider_drag = 1;
         set_brightness_from_x(ui, x);
-        mark_brightness_panel(ui);
+        mark_display_card(ui, 0);
         return;
     }
     if (rect_contains(&ui->timeout_rect, x, y)) {
         ui->active_ctl = CTL_TIMEOUT;
         ui->timeout_drag = 1;
         set_timeout_from_x(ui, x);
-        return;
-    }
-    if (rect_contains(&ui->lock_switch_rect, x, y)) {
-        ui->active_ctl = CTL_LOCKSWITCH;
+        mark_display_card(ui, 1);
         return;
     }
     if (rect_contains(&ui->bar_minus_rect, x, y)) {
         ui->active_ctl = CTL_BAR_MINUS;
-        mark_bar_height_row(ui);
+        mark_display_card(ui, 2);
         return;
     }
     if (rect_contains(&ui->bar_plus_rect, x, y)) {
         ui->active_ctl = CTL_BAR_PLUS;
-        mark_bar_height_row(ui);
+        mark_display_card(ui, 2);
         return;
     }
     if (rect_contains(&ui->bar_slider_rect, x, y)) {
         ui->active_ctl = CTL_BAR_SLIDER;
         set_bar_height_from_x(ui, x);
-        mark_bar_height_row(ui);
+        mark_display_card(ui, 2);
+        return;
+    }
+    if (rect_contains(&ui->margin_left_minus, x, y)) {
+        ui->active_ctl = CTL_MARGIN_L_MINUS;
+        mark_display_card(ui, 3);
+        return;
+    }
+    if (rect_contains(&ui->margin_left_plus, x, y)) {
+        ui->active_ctl = CTL_MARGIN_L_PLUS;
+        mark_display_card(ui, 3);
+        return;
+    }
+    if (rect_contains(&ui->margin_right_minus, x, y)) {
+        ui->active_ctl = CTL_MARGIN_R_MINUS;
+        mark_display_card(ui, 3);
+        return;
+    }
+    if (rect_contains(&ui->margin_right_plus, x, y)) {
+        ui->active_ctl = CTL_MARGIN_R_PLUS;
+        mark_display_card(ui, 3);
+        return;
+    }
+    if (rect_contains(&ui->margin_slider_rect, x, y)) {
+        int side = margin_pick_side(ui, x);
+        ui->active_ctl = CTL_MARGIN_SLIDER;
+        ui->margin_drag_side = side;
+        set_status_margin_from_x(ui, side, x);
+        mark_display_card(ui, 3);
         return;
     }
 }
@@ -2583,13 +2965,51 @@ void ui_touch_move(struct Ui *ui, int x, int y)
             ctl = CTL_BR_PLUS;
         if (ctl != ui->active_ctl) {
             ui->active_ctl = ctl;
-            mark_brightness_panel(ui);
+            mark_display_card(ui, 0);
         }
         return;
     }
     case CTL_LOCKSWITCH:
-        if (!rect_contains(&ui->lock_switch_rect, x, y))
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 0 &&
+            (rect_contains(&ui->set_root_lock, x, y) ||
+             rect_contains(&ui->lock_switch_rect, x, y)))
+            return;
+        ui->active_ctl = CTL_NONE;
+        return;
+    case CTL_SET_DISPLAY:
+        if (!rect_contains(&ui->set_root_display, x, y)) {
             ui->active_ctl = CTL_NONE;
+            ui_mark_all(ui);
+        }
+        return;
+    case CTL_SET_SYSTEM:
+        if (!rect_contains(&ui->set_root_system, x, y)) {
+            ui->active_ctl = CTL_NONE;
+            ui_mark_all(ui);
+        }
+        return;
+    case CTL_MARGIN_L_MINUS:
+    case CTL_MARGIN_L_PLUS:
+    case CTL_MARGIN_R_MINUS:
+    case CTL_MARGIN_R_PLUS: {
+        int ctl = CTL_NONE;
+        if (rect_contains(&ui->margin_left_minus, x, y))
+            ctl = CTL_MARGIN_L_MINUS;
+        else if (rect_contains(&ui->margin_left_plus, x, y))
+            ctl = CTL_MARGIN_L_PLUS;
+        else if (rect_contains(&ui->margin_right_minus, x, y))
+            ctl = CTL_MARGIN_R_MINUS;
+        else if (rect_contains(&ui->margin_right_plus, x, y))
+            ctl = CTL_MARGIN_R_PLUS;
+        if (ctl != ui->active_ctl) {
+            ui->active_ctl = ctl;
+            mark_display_card(ui, 3);
+        }
+        return;
+    }
+    case CTL_MARGIN_SLIDER:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1)
+            set_status_margin_from_x(ui, ui->margin_drag_side, x);
         return;
     case CTL_BAR_SLIDER:
         if (ui->screen == SCR_SETTINGS)
@@ -2604,7 +3024,7 @@ void ui_touch_move(struct Ui *ui, int x, int y)
             ctl = CTL_BAR_PLUS;
         if (ctl != ui->active_ctl) {
             ui->active_ctl = ctl;
-            mark_bar_height_row(ui);
+            mark_display_card(ui, 2);
         }
         return;
     }
@@ -2673,14 +3093,33 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             open_term(ui);
         } else if (key == 1) {
             ui->screen = SCR_SETTINGS;
+            ui->settings_page = 0;
             ui_mark_all(ui);
         } else if (key == 2) {
             ui->calib_requested = 1;
         }
         break;
     case CTL_BACK:
-        ui->screen = SCR_HOME;
-        ui_mark_all(ui);
+        if (ui->screen == SCR_SETTINGS && ui->settings_page != 0) {
+            ui->settings_page = 0;
+            ui_mark_all(ui);
+        } else {
+            ui->screen = SCR_HOME;
+            ui->settings_page = 0;
+            ui_mark_all(ui);
+        }
+        break;
+    case CTL_SET_DISPLAY:
+        if (ui->screen == SCR_SETTINGS) {
+            ui->settings_page = 1;
+            ui_mark_all(ui);
+        }
+        break;
+    case CTL_SET_SYSTEM:
+        if (ui->screen == SCR_SETTINGS) {
+            ui->settings_page = 2;
+            ui_mark_all(ui);
+        }
         break;
     case CTL_KBTOGGLE:
         toggle_keyboard(ui);
@@ -2688,7 +3127,7 @@ void ui_touch_up(struct Ui *ui, int x, int y)
     case CTL_BR_MINUS:
         if (ui->sys.bright.available) {
             set_brightness_raw(ui, ui->sys.bright.raw - 1);
-            mark_brightness_panel(ui);
+            mark_display_card(ui, 0);
             if (ui->persist)
                 config_update_brightness(ui->sys.bright.raw);
         }
@@ -2696,21 +3135,21 @@ void ui_touch_up(struct Ui *ui, int x, int y)
     case CTL_BR_PLUS:
         if (ui->sys.bright.available) {
             set_brightness_raw(ui, ui->sys.bright.raw + 1);
-            mark_brightness_panel(ui);
+            mark_display_card(ui, 0);
             if (ui->persist)
                 config_update_brightness(ui->sys.bright.raw);
         }
         break;
     case CTL_SLIDER:
         if (ui->screen == SCR_SETTINGS) {
-            mark_brightness_panel(ui);
+            mark_display_card(ui, 0);
             if (ui->sys.bright.available && ui->persist)
                 config_update_brightness(ui->sys.bright.raw);
         }
         break;
     case CTL_TIMEOUT:
         if (ui->screen == SCR_SETTINGS) {
-            mark_brightness_panel(ui);
+            mark_display_card(ui, 1);
             if (ui->persist)
                 config_update_timeout(ui->off_timeout);
         }
@@ -2732,7 +3171,7 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             set_bar_height(ui, ui->bar_height - 1);
             if (ui->persist)
                 config_update_bar_height(ui->bar_height);
-            mark_bar_height_row(ui);
+            mark_display_card(ui, 2);
         }
         break;
     case CTL_BAR_PLUS:
@@ -2740,14 +3179,58 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             set_bar_height(ui, ui->bar_height + 1);
             if (ui->persist)
                 config_update_bar_height(ui->bar_height);
-            mark_bar_height_row(ui);
+            mark_display_card(ui, 2);
         }
         break;
     case CTL_BAR_SLIDER:
         if (ui->screen == SCR_SETTINGS) {
             if (ui->persist)
                 config_update_bar_height(ui->bar_height);
-            mark_bar_height_row(ui);
+            mark_display_card(ui, 2);
+        }
+        break;
+    case CTL_MARGIN_L_MINUS:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1) {
+            set_status_margin_side(ui, 0, ui->status_margin_left - 1);
+            if (ui->persist)
+                config_update_status_margins(ui->status_margin_left,
+                                             ui->status_margin_right);
+            mark_display_card(ui, 3);
+        }
+        break;
+    case CTL_MARGIN_L_PLUS:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1) {
+            set_status_margin_side(ui, 0, ui->status_margin_left + 1);
+            if (ui->persist)
+                config_update_status_margins(ui->status_margin_left,
+                                             ui->status_margin_right);
+            mark_display_card(ui, 3);
+        }
+        break;
+    case CTL_MARGIN_R_MINUS:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1) {
+            set_status_margin_side(ui, 1, ui->status_margin_right - 1);
+            if (ui->persist)
+                config_update_status_margins(ui->status_margin_left,
+                                             ui->status_margin_right);
+            mark_display_card(ui, 3);
+        }
+        break;
+    case CTL_MARGIN_R_PLUS:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1) {
+            set_status_margin_side(ui, 1, ui->status_margin_right + 1);
+            if (ui->persist)
+                config_update_status_margins(ui->status_margin_left,
+                                             ui->status_margin_right);
+            mark_display_card(ui, 3);
+        }
+        break;
+    case CTL_MARGIN_SLIDER:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 1) {
+            if (ui->persist)
+                config_update_status_margins(ui->status_margin_left,
+                                             ui->status_margin_right);
+            mark_display_card(ui, 3);
         }
         break;
     case CTL_SCROLL:

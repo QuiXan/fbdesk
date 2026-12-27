@@ -16,7 +16,7 @@ fbdev/evdev 的环境。它不依赖 X11、Wayland、DRM、libinput、字体或�
 
 ```sh
 make                 # ./fbdesk，约 1 MiB
-make musl            # ./fbdesk，约 194 KiB（更小，推荐）
+make musl            # ./fbdesk，约 258 KiB（更小，推荐）
 make sim             # x86 模拟器 ./sim（需要 host cc）
 make test            # 触摸映射/protocol A/B + 终端解析器单元测试
 ./fbdesk --scan-input   # 在目标机上列出所有 input event 节点（诊断）
@@ -41,7 +41,8 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ![term tabs](docs/screenshots/term-tabs.png)
 ![tab close confirmation](docs/screenshots/tab-close-confirm.png)
 ![setting](docs/screenshots/settings.png)
-![settings height](docs/screenshots/settings-height.png)
+![display settings](docs/screenshots/settings-display.png)
+![system settings](docs/screenshots/settings-system.png)
 ![calibrated home](docs/screenshots/home-calibrated.png)
 ![calibration](docs/screenshots/calibration-done.png)
 ![power menu](docs/screenshots/power-menu.png)
@@ -88,6 +89,12 @@ Linux framebuffer 的输出。）
 - 顶部栏高度：设置页的 `bar height` 滑块把状态栏、应用标题栏和终端标签栏
   的高度统一设为屏幕高度的 4%–10%（默认 7%），三段栏高度一致；
   `-`/`+` 按 1% 微调，结果保存到配置的 `bar_height` 字段。
+- 状态栏左右边距：设置页 `display` 页的 `status margin` 卡片把左右边距
+  分开设置。顺序是 `-`、`+`、双滑块、`-`、`+`：左侧两个按钮调整左边距，
+  右侧两个按钮调整右边距；滑块有两个手柄，按下时自动选择距离更近的一侧，
+  按在右边就拖右边距，按在左边就拖左边距。每侧范围 0%–15%，默认 0%，
+  只影响状态栏内容，标题栏和终端标签栏不缩进；用于适配挖孔/圆角/刘海屏。
+  结果保存到配置 `status_margin_left` / `status_margin_right`。
 - 电源菜单：点击状态栏右侧的电池图标（或百分比）弹出四项：
   `lock`（锁屏）、`screen off`（熄屏）、`reboot`（重启）、`power off`
   （关机）。按钮使用大字号和大尺寸；重启和关机需要再点一次 `confirm`，
@@ -139,8 +146,9 @@ Linux framebuffer 的输出。）
   - `brightness`：原始背光值（不是百分比）；
   - `off_timeout`：熄屏时间秒数（0 表示永不）；
   - `lock_screen`：是否启用锁屏页（1 启用，0 关闭）；
-  - `bar_height`：顶部栏高度百分比（4–10）。
-  设置里改亮度、熄屏时间或栏高、完成校准都会保留其它字段；启动时自动加载，
+  - `bar_height`：顶部栏高度百分比（4–10）；
+  - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）。
+  设置里改亮度、熄屏时间、栏高或状态栏边距、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
 - UI 缩放基准 `u` 使用四舍五入，并保证主页三个图标不超宽：校准后的可用
   区域往往只比整屏窄几个像素，可以按 3 倍渲染。重新执行自身时使用真实
@@ -188,13 +196,20 @@ Linux framebuffer 的输出。）
     删除、SGR 16 色、256 色和 24 位色（映射到 16 色）等。
   - shell 退出后显示提示，按 Enter 重新启动。
 - 设置：
+  - 第一层是三个带边框的卡片：`display`、`lock screen`（整行开关）和
+    `system`；`display`/`system` 进入第二层，左上角 `< back` 逐级返回。
+  - `display` 页把亮度、`screen off`、`bar height`、`status margin` 分成
+    四张独立的带边框卡片。
+  - `system` 页把显示、触摸、电池、背光、网络等诊断信息放进一张带边框
+    卡片。
   - 亮度 `-` / `+` 按原始值 1 步进，滑块可拖动；最小保留 1，避免纯触摸
     下把屏幕调到全黑无法恢复。
   - `bar height` 同样带 `-`/`+` 和滑块，控制三条顶部栏共用的高度。
-  - 显示当前 framebuffer、触摸节点、电池、背光路径、网络接口等诊断信息。
+  - `status margin` 使用左右各一组 `-`/`+` 和带两个手柄的滑块；按下位置
+    离哪一侧更近就调整哪一侧的边距。
 - 默认写 `/sys/power/wake_lock` 防止 Android 在桌面上时自动灭屏，
   `--no-wake-lock` 可关闭。
-- 静态链接、无运行时依赖。musl arm64 版本约 194 KiB；glibc 静态版本
+- 静态链接、无运行时依赖。musl arm64 版本约 258 KiB；glibc 静态版本
   约 1 MiB。
 
 ## 运行
@@ -291,8 +306,8 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
   framebuffer 每次 present 后都 pan；其他厂商驱动如果也只在 pan 时刷新，
   可用 `FBDESK_PAN_EACH=1 fbdesk` 强制每帧 pan。
 - 触摸方向反了：先试 `--flip-x`、`--flip-y`；如果 X/Y 方向整体转了 90°
-  但自动判断没换，用 `--swap`。设置页的 `mapping` 行会显示当前采用的
-  交换/镜像和原始范围。
+  但自动判断没换，用 `--swap`。启动日志里的 `touch` 行和 `--scan-input`
+  会显示设备名、原始范围和当前采用的交换/镜像。
 - 终端打不开：确认 `/dev/ptmx` 和 `/dev/pts` 已挂载。Android 原生系统
   默认有；chroot 需要 `mount -t devpts devpts /dev/pts`。
 - 屏幕会自动熄灭：确认以 root 运行、`/sys/power/wake_lock` 可写；有些
@@ -342,7 +357,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
 src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、可用区域
 src/calib.c      整屏“十”字触摸校准界面
-src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height）
+src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right）
 src/gfx.c        矩形/圆角/8x16 位图文字绘制（支持 clip 和原点偏移）
 src/font8x16.h   8x16 VGA 位图字体（来源见文件头）
 src/input.c      evdev 触摸屏扫描、protocol A/B 解析、坐标自动映射

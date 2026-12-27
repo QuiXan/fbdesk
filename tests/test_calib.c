@@ -106,19 +106,24 @@ static void config_test(void)
     check(config_update_timeout(180) == 0, "save off timeout");
     check(config_update_lock_screen(0) == 0, "save lock-screen toggle");
     check(config_update_bar_height(8) == 0, "save bar height");
+    check(config_update_status_margins(12, 5) == 0, "save status margins");
     {
         struct FbdeskConfig c;
         check(config_load(&c) == 1 && c.has_area && c.has_brightness &&
               c.has_timeout && c.has_lock_screen && c.has_bar_height &&
+              c.has_status_margin_left && c.has_status_margin_right &&
               c.brightness == 123 && c.off_timeout == 180 &&
-              c.lock_screen == 0 && c.bar_height == 8,
-              "area, brightness, timeout, lock-screen and bar height coexist");
+              c.lock_screen == 0 && c.bar_height == 8 &&
+              c.status_margin_left == 12 && c.status_margin_right == 5,
+              "area, brightness, timeout, lock-screen, bar height and margins coexist");
         touch_area_reset();
         check(config_load(&c) == 1 && !c.has_area && c.has_brightness &&
               c.brightness == 123 && c.has_timeout && c.off_timeout == 180 &&
               c.has_lock_screen && c.lock_screen == 0 && c.has_bar_height &&
-              c.bar_height == 8,
-              "reset area keeps brightness, timeout, lock-screen and bar height");
+              c.bar_height == 8 && c.has_status_margin_left &&
+              c.has_status_margin_right && c.status_margin_left == 12 &&
+              c.status_margin_right == 5,
+              "reset area keeps brightness, timeout, lock-screen, bar height and margins");
     }
     check(config_update_bar_height(99) == 0, "save clamped bar height");
     {

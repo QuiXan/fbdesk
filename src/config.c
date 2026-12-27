@@ -118,6 +118,30 @@ static int load_file(const char *path, struct FbdeskConfig *cfg)
                 cfg->has_bar_height = 1;
                 found = 1;
             }
+        } else if (strncmp(p, "status_margin_left", 18) == 0) {
+            int v;
+            p += 18;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '=') p++;
+            if (sscanf(p, "%d", &v) == 1) {
+                if (v < STATUS_MARGIN_MIN) v = STATUS_MARGIN_MIN;
+                if (v > STATUS_MARGIN_MAX) v = STATUS_MARGIN_MAX;
+                cfg->status_margin_left = v;
+                cfg->has_status_margin_left = 1;
+                found = 1;
+            }
+        } else if (strncmp(p, "status_margin_right", 19) == 0) {
+            int v;
+            p += 19;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '=') p++;
+            if (sscanf(p, "%d", &v) == 1) {
+                if (v < STATUS_MARGIN_MIN) v = STATUS_MARGIN_MIN;
+                if (v > STATUS_MARGIN_MAX) v = STATUS_MARGIN_MAX;
+                cfg->status_margin_right = v;
+                cfg->has_status_margin_right = 1;
+                found = 1;
+            }
         }
     }
     fclose(f);
@@ -173,6 +197,10 @@ int config_save(const struct FbdeskConfig *cfg)
             fprintf(f, "lock_screen=%d\n", cfg->lock_screen ? 1 : 0);
         if (cfg->has_bar_height)
             fprintf(f, "bar_height=%d\n", cfg->bar_height);
+        if (cfg->has_status_margin_left)
+            fprintf(f, "status_margin_left=%d\n", cfg->status_margin_left);
+        if (cfg->has_status_margin_right)
+            fprintf(f, "status_margin_right=%d\n", cfg->status_margin_right);
         if (fclose(f) == 0)
             return 0;
     }
@@ -214,6 +242,21 @@ int config_update_bar_height(int percent)
     if (percent > BAR_HEIGHT_MAX) percent = BAR_HEIGHT_MAX;
     c.has_bar_height = 1;
     c.bar_height = percent;
+    return config_save(&c);
+}
+
+int config_update_status_margins(int left, int right)
+{
+    struct FbdeskConfig c;
+    config_load(&c);
+    if (left < STATUS_MARGIN_MIN) left = STATUS_MARGIN_MIN;
+    if (left > STATUS_MARGIN_MAX) left = STATUS_MARGIN_MAX;
+    if (right < STATUS_MARGIN_MIN) right = STATUS_MARGIN_MIN;
+    if (right > STATUS_MARGIN_MAX) right = STATUS_MARGIN_MAX;
+    c.has_status_margin_left = 1;
+    c.status_margin_left = left;
+    c.has_status_margin_right = 1;
+    c.status_margin_right = right;
     return config_save(&c);
 }
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the small static arm64 fbdesk using musl libc (about 194 KiB,
+# Build the small static arm64 fbdesk using musl libc (about 258 KiB,
 # compared with roughly 1 MiB for a static glibc build).
 #
 # It downloads the Debian arm64 musl/musl-dev .deb files into .musl-cache

@@ -410,6 +410,27 @@ static int handle_command(struct Sim *s, char *line)
         sim_render(s);
         sim_tap(s, s->ui.bar_plus_rect.x + s->ui.bar_plus_rect.w / 2,
                 s->ui.bar_plus_rect.y + s->ui.bar_plus_rect.h / 2);
+    } else if (strcmp(cmd, "margin-left-set") == 0 ||
+               strcmp(cmd, "margin-right-set") == 0) {
+        int n, th = 24 * s->ui.u;
+        int span = s->ui.margin_slider_x1 - s->ui.margin_slider_x0;
+        int half;
+        if (sscanf(rest, "%d", &n) != 1)
+            return -1;
+        if (n < 0)
+            n = 0;
+        if (n > 15)
+            n = 15;
+        if (span <= th)
+            return -1;
+        half = (span - th) / 2;
+        sim_render(s);
+        if (cmd[7] == 'l')
+            sim_tap(s, s->ui.margin_slider_x0 + half * n / 15 + th / 2,
+                    s->ui.margin_slider_rect.y + s->ui.margin_slider_rect.h / 2);
+        else
+            sim_tap(s, s->ui.margin_slider_x1 - th - half * n / 15 + th / 2,
+                    s->ui.margin_slider_rect.y + s->ui.margin_slider_rect.h / 2);
     } else if (strcmp(cmd, "bar-set") == 0) {
         int n;
         if (sscanf(rest, "%d", &n) != 1)
@@ -431,7 +452,8 @@ static int handle_command(struct Sim *s, char *line)
         printf("state screen=%s screen_off=%d kb_page=%d lock_progress=%d "
                "cursor_on=%d bright=%d raw=%d/%d timeout=%d dimmed=%d "
                "calib=%d pwr=%d pwr_action=%d hist=%d lockscreen=%d "
-               "tabs=%d active_tab=%d barh=%d activity_age_ms=%lld\n",
+               "tabs=%d active_tab=%d barh=%d marginl=%d marginr=%d "
+               "setpage=%d activity_age_ms=%lld\n",
                sn[s->ui.screen], s->ui.screen_off, s->ui.kb_page,
                s->ui.lock_progress, s->ui.cursor_on, s->ui.sys.bright.cur,
                s->ui.sys.bright.raw, s->ui.sys.bright.max,
@@ -440,6 +462,8 @@ static int handle_command(struct Sim *s, char *line)
                s->ui.tabs[s->ui.active_tab].hist_view,
                s->ui.lockscreen_enabled, s->ui.tab_count,
                s->ui.active_tab, s->ui.bar_height,
+               s->ui.status_margin_left, s->ui.status_margin_right,
+               s->ui.settings_page,
                sim_now_ms() - s->ui.last_activity_ms);
         fflush(stdout);
     } else if (strcmp(cmd, "shot") == 0) {
@@ -458,6 +482,18 @@ static int handle_command(struct Sim *s, char *line)
         sim_render(s);
         sim_tap(s, s->ui.icon_rect[1].x + s->ui.icon_rect[1].w / 2,
                 s->ui.icon_rect[1].y + s->ui.icon_rect[1].w / 2);
+    } else if (strcmp(cmd, "settings-display") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.set_root_display.x +
+                s->ui.set_root_display.w / 2,
+                s->ui.set_root_display.y +
+                s->ui.set_root_display.h / 2);
+    } else if (strcmp(cmd, "settings-system") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.set_root_system.x +
+                s->ui.set_root_system.w / 2,
+                s->ui.set_root_system.y +
+                s->ui.set_root_system.h / 2);
     } else if (strcmp(cmd, "open-calib") == 0) {
         sim_unlock(s);
         sim_render(s);

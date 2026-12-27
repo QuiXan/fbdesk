@@ -4,6 +4,9 @@
 #define BAR_HEIGHT_MIN 4
 #define BAR_HEIGHT_MAX 10
 #define BAR_HEIGHT_DEFAULT 7
+#define STATUS_MARGIN_MIN 0
+#define STATUS_MARGIN_MAX 15
+#define STATUS_MARGIN_DEFAULT 0
 
 struct TouchArea {
     int x, y, w, h;
@@ -20,6 +23,10 @@ struct FbdeskConfig {
     int lock_screen;         /* 1 = lock screen enabled */
     int has_bar_height;
     int bar_height;          /* percent of UI height, 4..10 */
+    int has_status_margin_left;
+    int status_margin_left;  /* percent of UI width added on the left */
+    int has_status_margin_right;
+    int status_margin_right; /* percent of UI width added on the right */
 };
 
 /* Load/save the first usable config file.  Currently stores touch_area,
@@ -32,6 +39,7 @@ int config_update_brightness(int raw);
 int config_update_timeout(int seconds);
 int config_update_lock_screen(int enabled);
 int config_update_bar_height(int percent);
+int config_update_status_margins(int left, int right);
 
 /* Calibration helpers, implemented on top of the same file. */
 int touch_area_load(struct TouchArea *a);
