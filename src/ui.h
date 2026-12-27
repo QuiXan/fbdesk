@@ -109,6 +109,7 @@ struct Ui {
     int power_action;        /* 1 reboot, 2 power off; main executes it */
     int lockscreen_enabled;  /* 0 = skip lock screen on startup and idle */
     int double_tap_wake;     /* 1 = double-tap wakes the screen */
+    int stop_android;        /* show/allow the exit action */
     int settings_page;       /* 0 root, 1 display, 2 system, 3 wifi */
     int status_margin_left;  /* percent added on the left of status content */
     int status_margin_right; /* percent added on the right of status content */
@@ -191,7 +192,7 @@ struct Ui {
     int margin_slider_x0, margin_slider_x1;
     struct Rect timeout_rect;
     struct Rect batt_rect;
-    struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
+    struct Rect pwr_panel, pwr_btn[4], pwr_exit, pwr_cancel, pwr_ok;
     struct Rect lock_switch_rect, dt2w_switch_rect;
     struct Rect set_root_wifi, set_root_display, set_root_lock, set_root_system;
     struct Rect set_root_dt2w;

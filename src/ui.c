@@ -289,6 +289,7 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     ui->off_timeout = CONFIG_DEFAULT_OFF_TIMEOUT;
     ui->lockscreen_enabled = CONFIG_DEFAULT_LOCK_SCREEN ? 1 : 0;
     ui->double_tap_wake = 1;
+    ui->stop_android = 0;
     ui->wifi_backend = WIFI_BACKEND_NONE;
     ui->dimmed = 0;
     ui->saved_brightness = 0;
@@ -1833,15 +1834,20 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         int i;
         int lock_disabled = !ui->lockscreen_enabled || ui->screen == SCR_LOCK;
         int sq = (bw - 2 * pad - gap) / 2;
+        int show_exit = ui->stop_android;
+        int exit_h = show_exit ? max_int(20 * u, sq / 3) : 0;
         static const int styles[4] = { 0, 0, 1, 2 };
 
-        box_h = 2 * pad + title_h + gap + 2 * sq + gap;
+        box_h = 2 * pad + title_h + gap + 2 * sq + gap +
+                (show_exit ? exit_h + gap : 0);
         x = (w - bw) / 2;
         y = (h - box_h) / 2;
         ui->pwr_panel.x = x;
         ui->pwr_panel.y = y;
         ui->pwr_panel.w = bw;
         ui->pwr_panel.h = box_h;
+        ui->pwr_exit.x = ui->pwr_exit.y = 0;
+        ui->pwr_exit.w = ui->pwr_exit.h = 0;
         gfx_round_rect(g, x, y, bw, box_h, ui_radius(ui), theme_col(g, &fb_theme.panel));
         text_center(g, w / 2, y + pad, T("power"), bfs, fg);
         by = y + pad + title_h + gap;
@@ -1855,6 +1861,15 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
                               i == 0 && lock_disabled, styles[i],
                               ui->active_ctl == CTL_PWR_BTN &&
                               ui->active_key == i);
+        }
+        if (show_exit) {
+            ui->pwr_exit.x = x + pad;
+            ui->pwr_exit.y = by + 2 * sq + gap;
+            ui->pwr_exit.w = bw - 2 * pad;
+            ui->pwr_exit.h = exit_h;
+            ui_kit_power_button(ui, g, &ui->pwr_exit, T("exit"), 0, 0,
+                                ui->active_ctl == CTL_PWR_BTN &&
+                                ui->active_key == 4);
         }
     } else {
         const char *q = ui->power_menu == 2 ? T("reboot?") : T("power off?");
@@ -2136,6 +2151,11 @@ static void power_menu_select(struct Ui *ui, int x, int y)
             key = i;
             break;
         }
+        if (ctl == CTL_NONE && ui->stop_android &&
+            rect_contains(&ui->pwr_exit, x, y)) {
+            ctl = CTL_PWR_BTN;
+            key = 4;
+        }
     } else {
         if (rect_contains(&ui->pwr_cancel, x, y))
             ctl = CTL_PWR_CANCEL;
@@ -2168,6 +2188,10 @@ static void power_menu_commit(struct Ui *ui)
             ui_mark_all(ui);
         } else if (key == 1) {
             enter_screen_off(ui);
+        } else if (key == 4) {
+            ui->power_action = 3;
+            ui->power_menu = 0;
+            ui_mark_all(ui);
         } else if (key == 2 || key == 3) {
             ui->power_menu = (key == 2) ? 2 : 3;
             ui_mark_all(ui);

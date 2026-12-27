@@ -59,6 +59,7 @@ static const struct LangPair translations[] = {
     { "lock", "锁定" },
     { "reboot", "重启" },
     { "power off", "关机" },
+    { "exit", "退出" },
     { "reboot?", "重启？" },
     { "power off?", "关机？" },
     { "cancel", "取消" },

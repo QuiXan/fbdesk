@@ -21,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.42"
+#define FBDESK_VERSION "0.43"
 
 static volatile sig_atomic_t g_stop;
 
@@ -529,6 +529,7 @@ int main(int argc, char **argv)
         lang_set(LANG_EN);
     ui_init(&ui, fb.gfx.w, fb.gfx.h, &hw);
     ui.persist = 1;
+    ui.stop_android = stop_android;
     if (cfg.has_lock_screen)
         ui.lockscreen_enabled = cfg.lock_screen ? 1 : 0;
     else
@@ -805,6 +806,12 @@ desktop_loop:
         int want_calib = ui.calib_requested;
         int power_action = ui.power_action;
 
+        if (power_action == 3) {
+            /* Exit button: fall through to the normal display cleanup so
+             * SurfaceFlinger can be restored by atexit after fbdev_close. */
+            power_action = 0;
+            ui.power_action = 0;
+        }
         if (want_calib) {
             int rc;
 

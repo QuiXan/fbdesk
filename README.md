@@ -136,7 +136,10 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   结果保存到配置 `status_margin_left` / `status_margin_right`。
 - 电源菜单：点击状态栏右侧的电池图标（或百分比）弹出四项：
   `lock`（锁屏）、`screen off`（熄屏）、`reboot`（重启）、`power off`
-  （关机）。按钮使用大字号和大尺寸；重启和关机需要再点一次 `confirm`，
+  （关机）；四个按钮是 2×2 正方形，带圆角和底色。传入 `--stop-android`
+  时额外显示一个全宽 `exit`（退出）按钮，按下直接退出并恢复
+  SurfaceFlinger。没有 `--stop-android` 时不显示退出按钮。重启和关机
+  需要再点一次 `confirm`，
   并且菜单/确认框**没有自动超时**（期间不触发预熄屏、自动锁屏或熄屏）；
   点面板外或 `cancel` 关闭。已经在锁屏页时，`lock` 按钮变灰且不可点；
   关闭“锁屏页”总开关后 `lock` 也变灰。固件不支持直接重启时会尝试
