@@ -760,9 +760,10 @@ static void wifi_begin_password(struct Ui *ui, int idx)
     ui_mark_all(ui);
 }
 
+static void wifi_ssid_copy(char *dst, size_t n, const char *src);
+
 static const char *wifi_root_text(const struct Ui *ui, char *buf, size_t n)
 {
-    size_t len;
 
     if (ui->wifi_backend < 0 ||
         !wifi_backend_available(ui->wifi_backend))
@@ -771,46 +772,35 @@ static const char *wifi_root_text(const struct Ui *ui, char *buf, size_t n)
         return "off";
     if (!ui->wifi_connected || !ui->wifi_ssid[0])
         return "not connected";
-    if (n == 0)
-        return "";
-    len = strlen(ui->wifi_ssid);
-    if (len + 1 > n) {
-        if (n > 3) {
-            len = n - 3;
-            memcpy(buf, ui->wifi_ssid, len);
-            buf[len++] = '.';
-            buf[len++] = '.';
-            buf[len] = 0;
-            return buf;
-        }
-        len = n - 1;
-    }
-    memcpy(buf, ui->wifi_ssid, len);
-    buf[len] = 0;
+    wifi_ssid_copy(buf, n, ui->wifi_ssid);
     return buf;
 }
 
 static void wifi_ssid_copy(char *dst, size_t n, const char *src)
 {
-    size_t len;
+    size_t i = 0, j = 0;
 
     if (n == 0)
         return;
-    len = strlen(src);
-    if (len >= n) {
-        if (n > 3) {
-            len = n - 3;
-            memcpy(dst, src, len);
-            dst[len++] = '.';
-            dst[len++] = '.';
+    while (src[i] && j + 4 < n) {
+        unsigned char c = (unsigned char)src[i];
+        if (c >= 0x80) {
+            i++;
+            while (((unsigned char)src[i] & 0xc0) == 0x80)
+                i++;
+            dst[j++] = '?';
+        } else if (c >= 32 && c < 127) {
+            dst[j++] = (char)c;
+            i++;
         } else {
-            len = n - 1;
-            memcpy(dst, src, len);
+            i++;
         }
-    } else {
-        memcpy(dst, src, len);
     }
-    dst[len] = 0;
+    if (src[i] && j + 3 < n) {
+        dst[j++] = '.';
+        dst[j++] = '.';
+    }
+    dst[j] = 0;
 }
 
 static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
@@ -821,7 +811,7 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     int bw = (w - 2 * gap) / 3;
     int fs = max_int(1, u - 1);
     int scan_w = 36 * u, scan_h = 22 * u;
-    int list_y, row_h = 28 * u, row_gap = 6 * u, max_rows, i;
+    int list_y, row_h = 22 * u, row_gap = 4 * u, max_rows, i;
     int backend = ui->wifi_backend;
     int available = backend >= 0 && wifi_backend_available(backend);
     char status[64];

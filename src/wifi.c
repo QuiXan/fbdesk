@@ -213,16 +213,56 @@ static int iface_is_up(const char *iface)
     return 0;
 }
 
+static int hexval(int c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    if (c >= 'a' && c <= 'f')
+        return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+        return c - 'A' + 10;
+    return -1;
+}
+
+/* wpa_cli prints SSIDs with non-printable bytes escaped as \xNN. */
+static void decode_wpa_ssid(char *dst, size_t n, const char *src)
+{
+    size_t j = 0;
+
+    while (*src && j + 1 < n) {
+        if (src[0] == '\\' && src[1] == 'x' &&
+            hexval((unsigned char)src[2]) >= 0 &&
+            hexval((unsigned char)src[3]) >= 0) {
+            int v = (hexval((unsigned char)src[2]) << 4) |
+                    hexval((unsigned char)src[3]);
+            if (v >= 32)
+                dst[j++] = (char)v;
+            src += 4;
+        } else if (src[0] == '\\' && src[1]) {
+            dst[j++] = src[1];
+            src += 2;
+        } else {
+            unsigned char c = (unsigned char)*src;
+            if (c >= 32)
+                dst[j++] = (char)c;
+            src++;
+        }
+    }
+    dst[j] = 0;
+}
+
 static int status_wpa(struct WifiStatus *st)
 {
-    char out[WIFI_CMD_OUT];
+    char out[WIFI_CMD_OUT], rawssid[WIFI_SSID_MAX];
     char *argv[] = { "wpa_cli", "-i", (char *)wifi_interface(), "status", NULL };
 
     if (run_cmd(argv, out, sizeof(out)) != 0)
         return -1;
     memset(st, 0, sizeof(*st));
     st->enabled = iface_is_up(wifi_interface());
-    value_after(out, "ssid=", st->ssid, sizeof(st->ssid));
+    rawssid[0] = 0;
+    value_after(out, "ssid=", rawssid, sizeof(rawssid));
+    decode_wpa_ssid(st->ssid, sizeof(st->ssid), rawssid);
     if (strstr(out, "wpa_state=COMPLETED") && st->ssid[0])
         st->connected = 1;
     return 0;
@@ -369,8 +409,16 @@ static void add_network(struct WifiNetwork *list, int *count, int max,
 {
     int i;
 
-    if (!ssid || !ssid[0])
+    if (!ssid || !ssid[0] || strstr(ssid, "NVRAM WARNING"))
         return;
+    {
+        const unsigned char *sp = (const unsigned char *)ssid;
+        while (*sp) {
+            if (*sp < 32)
+                return;
+            sp++;
+        }
+    }
     for (i = 0; i < *count; i++) {
         if (strcmp(list[i].ssid, ssid) == 0) {
             if (signal > list[i].signal)
@@ -454,8 +502,12 @@ static int scan_wpa(struct WifiNetwork *list, int max)
             signal = (signal + 100) * 2;
         secured = strstr(flags, "WPA") || strstr(flags, "RSN") ||
                   strstr(flags, "SAE") || strstr(flags, "WEP");
-        add_network(list, &count, max, trim(ssid), signal, secured,
-                    st.connected && strcmp(st.ssid, trim(ssid)) == 0);
+        {
+            char decoded[WIFI_SSID_MAX];
+            decode_wpa_ssid(decoded, sizeof(decoded), trim(ssid));
+            add_network(list, &count, max, decoded, signal, secured,
+                        st.connected && strcmp(st.ssid, decoded) == 0);
+        }
         p = e ? e + 1 : NULL;
     }
     qsort(list, (size_t)count, sizeof(list[0]), network_cmp);
