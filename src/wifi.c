@@ -5,12 +5,15 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define WIFI_CMD_OUT 16384
@@ -28,13 +31,28 @@ const char *wifi_backend_name(int backend)
 
 /* Run argv and capture stdout.  stderr/stdin are redirected to /dev/null so
  * backend warnings cannot corrupt the fbdev screen. */
-static int run_cmd(char *const argv[], char *out, size_t outsz)
+static long long mono_ms(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Capture stdout, but never let a stuck vendor helper freeze the framebuffer
+ * UI forever.  This is important on Android, where /vendor/bin/wpa_cli
+ * exists but the control socket is owned by Android's Wi-Fi stack and a
+ * status query can hang for many seconds.  Returns -2 on timeout. */
+static int run_cmd_timeout(char *const argv[], char *out, size_t outsz,
+                           int timeout_ms)
 {
     int p[2], status = 0;
     pid_t pid;
     size_t len = 0;
     char buf[512];
     ssize_t n;
+    int timed_out = 0;
+    long long deadline;
 
     if (out && outsz)
         out[0] = 0;
@@ -60,22 +78,60 @@ static int run_cmd(char *const argv[], char *out, size_t outsz)
         _exit(127);
     }
     close(p[1]);
-    while ((n = read(p[0], buf, sizeof(buf))) > 0) {
-        if (out && outsz > 1 && len + 1 < outsz) {
-            size_t room = outsz - 1 - len;
-            size_t copy = (size_t)n < room ? (size_t)n : room;
-            memcpy(out + len, buf, copy);
-            len += copy;
+    deadline = mono_ms() + timeout_ms;
+    for (;;) {
+        struct pollfd pfd;
+        int remain = (int)(deadline - mono_ms());
+        int pr;
+
+        if (remain < 0)
+            remain = 0;
+        pfd.fd = p[0];
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        pr = poll(&pfd, 1, remain);
+        if (pr < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
         }
+        if (pr == 0) {
+            timed_out = 1;
+            break;
+        }
+        n = read(p[0], buf, sizeof(buf));
+        if (n > 0) {
+            if (out && outsz > 1 && len + 1 < outsz) {
+                size_t room = outsz - 1 - len;
+                size_t copy = (size_t)n < room ? (size_t)n : room;
+                memcpy(out + len, buf, copy);
+                len += copy;
+            }
+            continue;
+        }
+        if (n == 0)
+            break;
+        if (errno == EINTR)
+            continue;
+        break;
     }
     close(p[0]);
+    if (timed_out)
+        kill(pid, SIGKILL);
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
         ;
     if (out && outsz)
         out[len] = 0;
+    if (timed_out)
+        return -2;
     if (WIFEXITED(status))
         return WEXITSTATUS(status);
     return -1;
+}
+
+static int run_cmd(char *const argv[], char *out, size_t outsz)
+{
+    return run_cmd_timeout(argv, out, outsz, 2000);
 }
 
 static int command_exists(const char *name)
@@ -206,9 +262,9 @@ static int iface_is_up(const char *iface)
     char *argv_ip[] = { "ip", "link", "show", (char *)iface, NULL };
     char *argv_ifconfig[] = { "ifconfig", (char *)iface, NULL };
 
-    if (run_cmd(argv_ip, out, sizeof(out)) == 0)
+    if (run_cmd_timeout(argv_ip, out, sizeof(out), 500) == 0)
         return strstr(out, "UP") != NULL;
-    if (run_cmd(argv_ifconfig, out, sizeof(out)) == 0)
+    if (run_cmd_timeout(argv_ifconfig, out, sizeof(out), 500) == 0)
         return strstr(out, "UP") != NULL;
     return 0;
 }
@@ -255,8 +311,12 @@ static int status_wpa(struct WifiStatus *st)
 {
     char out[WIFI_CMD_OUT], rawssid[WIFI_SSID_MAX];
     char *argv[] = { "wpa_cli", "-i", (char *)wifi_interface(), "status", NULL };
+    int rc;
 
-    if (run_cmd(argv, out, sizeof(out)) != 0)
+    rc = run_cmd_timeout(argv, out, sizeof(out), 400);
+    if (rc == -2)
+        return WIFI_BACKEND_UNAVAILABLE;
+    if (rc != 0)
         return -1;
     memset(st, 0, sizeof(*st));
     st->enabled = iface_is_up(wifi_interface());
@@ -277,11 +337,16 @@ static int status_iwctl(struct WifiStatus *st)
                          "show", NULL };
     char state[64];
 
-    if (run_cmd(st_argv, out, sizeof(out)) != 0)
-        return -1;
+    {
+        int rc = run_cmd_timeout(st_argv, out, sizeof(out), 400);
+        if (rc == -2)
+            return WIFI_BACKEND_UNAVAILABLE;
+        if (rc != 0)
+            return -1;
+    }
     memset(st, 0, sizeof(*st));
     st->enabled = 1;
-    if (run_cmd(dev_argv, dev, sizeof(dev)) == 0) {
+    if (run_cmd_timeout(dev_argv, dev, sizeof(dev), 400) == 0) {
         char powered[32];
         if (value_after(dev, "Powered:", powered, sizeof(powered)))
             st->enabled = strcasecmp(powered, "yes") == 0;

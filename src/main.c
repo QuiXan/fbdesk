@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.29"
+#define FBDESK_VERSION "0.30"
 
 static volatile sig_atomic_t g_stop;
 

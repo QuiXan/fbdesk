@@ -237,7 +237,9 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
     `language`（0 = English，1 = 简体中文）。
   - `wifi` 卡片右侧显示当前 SSID 和 WiFi 开关；点开关只切换开关，点卡片其余
     位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl` 两个后端，未配置时自动选择
-    第一个可用后端，选择结果写入 `wifi_backend`。
+    第一个可用后端，选择结果写入 `wifi_backend`。外部命令都有超时（状态
+    400ms、扫描 2s），Android 上厂商 `wpa_cli` 连接不上可用控制接口时会
+    自动禁用该后端，避免进入设置页时卡住界面。
   - `wifi` 页顶部有两个后端按钮和 WiFi 开关；`scan` 按钮左侧是 `hidden`
     （隐藏网络）按钮，下面列出扫描到的网络（较大字号 SSID、信号、开放/加密，
     当前连接带强调色边框）。条目超过可视行数时右侧显示可拖动的滚动滑块。

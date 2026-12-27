@@ -682,7 +682,7 @@ static void draw_settings_row_value(struct Ui *ui, struct Gfx *g,
 static void wifi_refresh(struct Ui *ui, int scan)
 {
     struct WifiStatus st;
-    int n;
+    int n, st_rc;
 
     if (ui->wifi_backend == WIFI_BACKEND_NONE)
         ui->wifi_backend = wifi_default_backend();
@@ -697,10 +697,16 @@ static void wifi_refresh(struct Ui *ui, int scan)
         ui->wifi_count = 0;
         return;
     }
-    if (wifi_status(ui->wifi_backend, &st) == 0) {
+    st_rc = wifi_status(ui->wifi_backend, &st);
+    if (st_rc == 0) {
         ui->wifi_enabled = st.enabled;
         ui->wifi_connected = st.connected;
         snprintf(ui->wifi_ssid, sizeof(ui->wifi_ssid), "%s", st.ssid);
+    } else if (st_rc == WIFI_BACKEND_UNAVAILABLE) {
+        /* Android's vendor wpa_cli can connect to no usable supplicant and
+         * block for ~10s.  Do not probe it again this run. */
+        ui->wifi_backend = WIFI_BACKEND_UNAVAILABLE;
+        return;
     }
     if (!scan)
         return;

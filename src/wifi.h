@@ -8,7 +8,8 @@ enum WifiBackend {
     WIFI_BACKEND_WPA_CLI = 0,
     WIFI_BACKEND_IWCTL,
     WIFI_BACKEND_COUNT,
-    WIFI_BACKEND_NONE = -1
+    WIFI_BACKEND_NONE = -1,
+    WIFI_BACKEND_UNAVAILABLE = -2
 };
 
 struct WifiNetwork {
