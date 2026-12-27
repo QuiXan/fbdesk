@@ -17,10 +17,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/reboot.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.41"
+#define FBDESK_VERSION "0.42"
 
 static volatile sig_atomic_t g_stop;
 
@@ -46,6 +47,171 @@ static int write_file(const char *path, const char *s)
     n = write(fd, s, strlen(s));
     close(fd);
     return n == (ssize_t)strlen(s) ? 0 : -1;
+}
+
+
+struct AndroidService {
+    const char *name;
+    int stopped;
+};
+
+/* Only SurfaceFlinger needs to be stopped on this platform; the HWC and
+ * display HAL services can keep running and are not touched. */
+static struct AndroidService android_services[] = {
+    { "surfaceflinger", 0 },
+    { NULL, 0 }
+};
+
+static int run_helper_capture(char *const argv[], char *out, size_t outsz)
+{
+    int p[2], status = 0;
+    pid_t pid;
+    char buf[256];
+    size_t len = 0;
+
+    if (pipe(p) != 0)
+        return -1;
+    pid = fork();
+    if (pid < 0) {
+        close(p[0]);
+        close(p[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        int dn = open("/dev/null", O_RDWR);
+        close(p[0]);
+        if (dn >= 0) {
+            dup2(dn, STDIN_FILENO);
+            dup2(dn, STDERR_FILENO);
+            close(dn);
+        }
+        dup2(p[1], STDOUT_FILENO);
+        close(p[1]);
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(p[1]);
+    if (out && outsz)
+        out[0] = 0;
+    for (;;) {
+        ssize_t n = read(p[0], buf, sizeof(buf));
+        if (n > 0) {
+            if (out && outsz > 1 && len + 1 < outsz) {
+                size_t room = outsz - 1 - len;
+                size_t copy = (size_t)n < room ? (size_t)n : room;
+                memcpy(out + len, buf, copy);
+                len += copy;
+            }
+        } else if (n == 0) {
+            break;
+        } else if (errno != EINTR) {
+            break;
+        }
+    }
+    close(p[0]);
+    if (out && outsz)
+        out[len] = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+        ;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+static int android_service_running(const char *name)
+{
+    char prop[128], out[128];
+    char *argv[] = { (char *)"/system/bin/getprop", prop, NULL };
+
+    snprintf(prop, sizeof(prop), "init.svc.%s", name);
+    if (run_helper_capture(argv, out, sizeof(out)) != 0)
+        return -1;
+    return strstr(out, "running") != NULL;
+}
+
+static int android_service_set(const char *name, int on)
+{
+    char *argv[] = {
+        (char *)"/system/bin/setprop",
+        (char *)(on ? "ctl.start" : "ctl.stop"),
+        (char *)name,
+        NULL
+    };
+
+    return run_helper_capture(argv, NULL, 0);
+}
+
+static void android_services_restore(void);
+
+static int android_services_stop(void)
+{
+    int i, stopped = 0, had_running = 0;
+
+    if (access("/system/bin/getprop", X_OK) != 0 ||
+        access("/system/bin/setprop", X_OK) != 0)
+        return -1;
+    for (i = 0; android_services[i].name; i++) {
+        const char *name = android_services[i].name;
+        int running = android_service_running(name);
+        int j;
+
+        if (running < 0) {
+            fprintf(stderr, "fbdesk: cannot query Android service %s\n",
+                    name);
+            continue;
+        }
+        if (!running)
+            continue;
+        had_running = 1;
+        if (android_service_set(name, 0) != 0) {
+            fprintf(stderr, "fbdesk: cannot stop Android service %s\n", name);
+            continue;
+        }
+        android_services[i].stopped = 1;
+        stopped = 1;
+        for (j = 0; j < 40; j++) {
+            if (android_service_running(name) != 1)
+                break;
+            usleep(50000);
+        }
+    }
+    if (stopped)
+        atexit(android_services_restore);
+    if (had_running && !stopped)
+        return -1;
+    return 0;
+}
+
+static void android_services_restore(void)
+{
+    int i;
+
+    for (i = 0; android_services[i].name; i++) {
+        if (!android_services[i].stopped)
+            continue;
+        (void)android_service_set(android_services[i].name, 1);
+        android_services[i].stopped = 0;
+    }
+}
+
+static void daemonize_process(void)
+{
+    pid_t pid = fork();
+    int fd;
+
+    if (pid < 0) {
+        perror("fbdesk: fork");
+        exit(1);
+    }
+    if (pid > 0)
+        _exit(0);
+    (void)setsid();
+    fd = open("/dev/null", O_RDWR);
+    if (fd >= 0) {
+        dup2(fd, STDIN_FILENO);
+        dup2(fd, STDOUT_FILENO);
+        dup2(fd, STDERR_FILENO);
+        if (fd > 2)
+            close(fd);
+    }
 }
 
 /* Re-exec ourselves, stripping mode flags that must not leak between the
@@ -157,6 +323,7 @@ int main(int argc, char **argv)
     int grab = 0, no_touch = 0, no_wake = 0, debug_touch = 0, no_lock = 0;
     int no_power_key = 0;
     int allow_mtk_blank = 0;
+    int stop_android = 0, daemon_mode = 0;
     int calibrate = 0, reset_area = 0;
     int swap_req = -1, flip_x = 0, flip_y = 0;
     int brightness = -1;
@@ -175,7 +342,7 @@ int main(int argc, char **argv)
         OPT_SWAP = 1000, OPT_NOSWAP, OPT_FLIPX, OPT_FLIPY, OPT_NOTOUCH,
         OPT_NOWAKE, OPT_BRIGHT, OPT_SCAN, OPT_DEBUG_TOUCH, OPT_NOLOCK,
         OPT_CALIBRATE, OPT_RESET_AREA, OPT_MTK_FB_BLANK,
-        OPT_POWER_KEY, OPT_NO_POWER_KEY
+        OPT_POWER_KEY, OPT_NO_POWER_KEY, OPT_STOP_ANDROID
     };
     static const struct option longopts[] = {
         { "fb", required_argument, NULL, 'f' },
@@ -196,6 +363,8 @@ int main(int argc, char **argv)
         { "mtk-fb-blank", no_argument, NULL, OPT_MTK_FB_BLANK },
         { "power-key", required_argument, NULL, OPT_POWER_KEY },
         { "no-power-key", no_argument, NULL, OPT_NO_POWER_KEY },
+        { "stop-android", no_argument, NULL, OPT_STOP_ANDROID },
+        { "daemon", no_argument, NULL, 'd' },
         { "help", no_argument, NULL, 'h' },
         { "version", no_argument, NULL, 'v' },
         { NULL, 0, NULL, 0 }
@@ -203,7 +372,7 @@ int main(int argc, char **argv)
 
     setvbuf(stderr, NULL, _IOLBF, 0);
     setvbuf(stdout, NULL, _IOLBF, 0);
-    while ((c = getopt_long(argc, argv, "f:t:ghv", longopts, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "f:t:ghvd", longopts, NULL)) != -1) {
         switch (c) {
         case 'f': fb_path = optarg; break;
         case 't': touch_path = optarg; break;
@@ -243,6 +412,12 @@ int main(int argc, char **argv)
         case OPT_NO_POWER_KEY:
             no_power_key = 1;
             break;
+        case OPT_STOP_ANDROID:
+            stop_android = 1;
+            break;
+        case 'd':
+            daemon_mode = 1;
+            break;
         case 'h': usage(stdout); return 0;
         case 'v': printf("fbdesk " FBDESK_VERSION "\n"); return 0;
         default: usage(stderr); return 2;
@@ -276,6 +451,12 @@ int main(int argc, char **argv)
         fprintf(stderr, "fbdesk: calibration failed; desktop not reloaded\n");
         return 1;
     }
+
+    if (daemon_mode)
+        daemonize_process();
+    if (stop_android && android_services_stop() != 0)
+        fprintf(stderr, "fbdesk: --stop-android failed (not Android or "
+                        "SurfaceFlinger could not be stopped)\n");
 
     memset(&td, 0, sizeof(td));
     td.fd = -1;

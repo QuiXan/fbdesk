@@ -333,6 +333,9 @@ TZ=Asia/Shanghai fbdesk --fb /dev/fb0 --grab
 --calibrate        以整屏画“十”的方式重新校准可触摸区域，保存后重载桌面
 --reset-touch-area 删除已保存的触摸区域校准，恢复使用整个面板
 --no-wake-lock     不申请 wake_lock
+--stop-android     启动前停 SurfaceFlinger，退出时恢复（只记录原本
+                   running 的服务；Android only）
+--daemon, -d       后台运行；标准输入/输出/错误重定向到 /dev/null
 --mtk-fb-blank     启用 MTK 私有显示断电（0.35 起带延迟恢复，默认关闭）
 --power-key PATH   指定电源键 evdev（默认自动扫描 KEY_POWER）
 --no-power-key     不抢占/处理电源键
