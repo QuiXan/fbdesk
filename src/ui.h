@@ -8,6 +8,7 @@
 #include "pty.h"
 #include "sysinfo.h"
 #include "vt.h"
+#include "wifi.h"
 
 #define TERM_MAX_TABS 5
 
@@ -63,7 +64,12 @@ enum UiControl {
     CTL_MARGIN_R_MINUS,
     CTL_MARGIN_R_PLUS,
     CTL_THEME_MINUS,
-    CTL_THEME_PLUS
+    CTL_THEME_PLUS,
+    CTL_SET_WIFI,
+    CTL_WIFI_SWITCH,
+    CTL_WIFI_BACKEND,
+    CTL_WIFI_NET,
+    CTL_WIFI_SCAN
 };
 
 struct KeyDef {
@@ -96,10 +102,22 @@ struct Ui {
     int power_menu;          /* 0 none, 1 power menu, 2/3 confirm reboot/off */
     int power_action;        /* 1 reboot, 2 power off; main executes it */
     int lockscreen_enabled;  /* 0 = skip lock screen on startup and idle */
-    int settings_page;       /* 0 root, 1 display, 2 system */
+    int settings_page;       /* 0 root, 1 display, 2 system, 3 wifi */
     int status_margin_left;  /* percent added on the left of status content */
     int status_margin_right; /* percent added on the right of status content */
     int margin_drag_side;    /* 0 left, 1 right, selected by nearest handle */
+    int wifi_backend;        /* effective backend, -1 when none/auto unresolved */
+    int wifi_enabled;
+    int wifi_connected;
+    char wifi_ssid[WIFI_SSID_MAX];
+    struct WifiNetwork wifi_networks[WIFI_MAX_NETWORKS];
+    int wifi_count;
+    int wifi_scan_error;
+    int wifi_loading;
+    int wifi_pass_mode;
+    int wifi_selected_net;
+    char wifi_password[64];
+    int wifi_password_len;
     int kb_visible;
     int kb_page;             /* 0 = letters, 1 = symbols */
     int shift, ctrl, alt;
@@ -154,7 +172,11 @@ struct Ui {
     struct Rect batt_rect;
     struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
     struct Rect lock_switch_rect;
-    struct Rect set_root_display, set_root_lock, set_root_system;
+    struct Rect set_root_wifi, set_root_display, set_root_lock, set_root_system;
+    struct Rect wifi_switch_rect;
+    struct Rect wifi_backend_rect[WIFI_BACKEND_COUNT];
+    struct Rect wifi_net_rect[WIFI_MAX_NETWORKS];
+    struct Rect wifi_scan_rect;
     struct Rect set_card[5];  /* display: brightness, timeout, bar, margin, accent */
     int slider_x0, slider_x1;
     int timeout_x0, timeout_x1, timeout_y, timeout_h;

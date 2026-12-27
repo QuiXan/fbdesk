@@ -56,6 +56,8 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ![term tabs](docs/screenshots/term-tabs.png)
 ![tab close confirmation](docs/screenshots/tab-close-confirm.png)
 ![setting](docs/screenshots/settings.png)
+![wifi](docs/screenshots/wifi.png)
+![wifi password](docs/screenshots/wifi-password.png)
 ![display settings](docs/screenshots/settings-display.png)
 ![system settings](docs/screenshots/settings-system.png)
 ![calibrated home](docs/screenshots/home-calibrated.png)
@@ -166,7 +168,8 @@ Linux framebuffer 的输出。）
   - `lock_screen`：是否启用锁屏页（1 启用，0 关闭）；
   - `bar_height`：顶部栏高度百分比（4–10）；
   - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）；
-  - `theme_accent`：强调色（`0xRRGGBB`，也可写 `#RRGGBB`）。
+  - `theme_accent`：强调色（`0xRRGGBB`，也可写 `#RRGGBB`）；
+  - `wifi_backend`：WiFi 后端（0 = `wpa_cli`，1 = `iwctl`，2 = `nmcli`）。
   设置里改亮度、熄屏时间、栏高或状态栏边距、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
 - UI 缩放基准 `u` 使用四舍五入：校准后的可用区域往往只比整屏窄几个像素，
@@ -215,8 +218,15 @@ Linux framebuffer 的输出。）
     删除、SGR 16 色、256 色和 24 位色（映射到 16 色）等。
   - shell 退出后显示提示，按 Enter 重新启动。
 - 设置：
-  - 第一层是三个带边框的卡片：`display`、`lock screen`（整行开关）和
-    `system`；`display`/`system` 进入第二层，左上角 `< back` 逐级返回。
+  - 第一层是四个带边框的卡片：`wifi`、`display`、`lock screen`（整行开关）
+    和 `system`；`wifi`/`display`/`system` 进入第二层，左上角 `< back` 逐级返回。
+  - `wifi` 卡片右侧显示当前 SSID 和 WiFi 开关；点开关只切换开关，点卡片其余
+    位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl`、`nmcli` 三个后端，未配置时
+    自动选择第一个可用后端，选择结果写入 `wifi_backend`。
+  - `wifi` 页有 `wpa_cli`/`iwctl`/`nmcli` 三个后端按钮和 `scan` 按钮，下面列出
+    扫描到的网络（SSID、信号、open/wpa，当前连接带强调色边框）。点网络连接：
+    开放网络直接连，加密网络弹出密码输入，复用独立屏幕键盘；按 `enter` 连接，
+    `back` 取消。无可用后端或扫描失败时页面显示原因。
   - `display` 页把亮度、`screen off`、`bar height`、`status margin` 和
     `accent` 分成五张独立的带边框卡片。`accent` 可在 blue、green、violet、
     amber 间切换，结果写入 `theme_accent`；配置文件也可用 `0xRRGGBB`
@@ -389,7 +399,8 @@ src/pty.c        pty + shell 子进程、窗口大小、信号清理
 src/ui.c         主页/设置/锁屏/状态栏/电源菜单与触摸分发
 src/home.c       主页 app 注册表和自适应网格布局
 src/terminal.c   终端标签、pty、VT 渲染、滚动和终端触摸
-src/keyboard.c   独立屏幕键盘模块（不直接依赖 pty）
+src/keyboard.c   独立屏幕键盘模块（终端和 WiFi 密码输入共用）
+src/wifi.c       WiFi 后端探测、状态、扫描、连接和密码/SSID 解析
 src/theme.c      主题调色板（`fb_theme`）和强调色预设
 src/ui_kit.c     公共控件（标题栏、卡片、按钮、开关、滑块）
 src/sysinfo.c    亮度、电池、IPv4 自动发现

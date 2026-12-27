@@ -454,7 +454,7 @@ static int handle_command(struct Sim *s, char *line)
                "cursor_on=%d bright=%d raw=%d/%d timeout=%d dimmed=%d "
                "calib=%d pwr=%d pwr_action=%d hist=%d lockscreen=%d "
                "tabs=%d active_tab=%d barh=%d marginl=%d marginr=%d "
-               "setpage=%d accent=%d activity_age_ms=%lld\n",
+               "setpage=%d accent=%d wifi=%d/%d/%d activity_age_ms=%lld\n",
                sn[s->ui.screen], s->ui.screen_off, s->ui.kb_page,
                s->ui.lock_progress, s->ui.cursor_on, s->ui.sys.bright.cur,
                s->ui.sys.bright.raw, s->ui.sys.bright.max,
@@ -465,6 +465,7 @@ static int handle_command(struct Sim *s, char *line)
                s->ui.active_tab, s->ui.bar_height,
                s->ui.status_margin_left, s->ui.status_margin_right,
                s->ui.settings_page, theme_accent_index(),
+               s->ui.wifi_backend, s->ui.wifi_enabled, s->ui.wifi_count,
                sim_now_ms() - s->ui.last_activity_ms);
         fflush(stdout);
     } else if (strcmp(cmd, "shot") == 0) {
@@ -503,6 +504,36 @@ static int handle_command(struct Sim *s, char *line)
         sim_render(s);
         sim_tap(s, s->ui.theme_minus_rect.x + s->ui.theme_minus_rect.w / 2,
                 s->ui.theme_minus_rect.y + s->ui.theme_minus_rect.h / 2);
+    } else if (strcmp(cmd, "settings-wifi") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.set_root_wifi.x + s->ui.set_root_wifi.w / 2,
+                s->ui.set_root_wifi.y + s->ui.set_root_wifi.h / 2);
+    } else if (strcmp(cmd, "wifi-backend") == 0) {
+        int n;
+        if (sscanf(rest, "%d", &n) != 1 || n < 0 || n >= 3)
+            return -1;
+        sim_render(s);
+        sim_tap(s, s->ui.wifi_backend_rect[n].x +
+                s->ui.wifi_backend_rect[n].w / 2,
+                s->ui.wifi_backend_rect[n].y +
+                s->ui.wifi_backend_rect[n].h / 2);
+    } else if (strcmp(cmd, "wifi-net") == 0) {
+        int n;
+        if (sscanf(rest, "%d", &n) != 1 || n < 1 || n > 24)
+            return -1;
+        sim_render(s);
+        sim_tap(s, s->ui.wifi_net_rect[n - 1].x +
+                s->ui.wifi_net_rect[n - 1].w / 2,
+                s->ui.wifi_net_rect[n - 1].y +
+                s->ui.wifi_net_rect[n - 1].h / 2);
+    } else if (strcmp(cmd, "wifi-scan") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.wifi_scan_rect.x + s->ui.wifi_scan_rect.w / 2,
+                s->ui.wifi_scan_rect.y + s->ui.wifi_scan_rect.h / 2);
+    } else if (strcmp(cmd, "wifi-switch") == 0) {
+        sim_render(s);
+        sim_tap(s, s->ui.wifi_switch_rect.x + s->ui.wifi_switch_rect.w / 2,
+                s->ui.wifi_switch_rect.y + s->ui.wifi_switch_rect.h / 2);
     } else if (strcmp(cmd, "open-calib") == 0) {
         sim_unlock(s);
         sim_render(s);

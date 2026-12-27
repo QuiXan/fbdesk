@@ -92,7 +92,7 @@ def top_menu(stdscr, cfg):
                 cfg["CONFIG_LIBC"] = "glibc" if cfg["CONFIG_LIBC"] == "musl" else "musl"
             elif selected == len(items) + 1:
                 cfg["CONFIG_STATIC"] = "n" if cfg["CONFIG_STATIC"] == "y" else "y"
-        elif key in (ord("\n"), ord("\r"), ord(" ")):
+        elif key in (ord("\n"), ord("\r"), ord(" "), curses.KEY_ENTER):
             if selected < len(items):
                 if selected == 0:
                     configs_menu(stdscr, cfg)
@@ -104,7 +104,7 @@ def top_menu(stdscr, cfg):
                 cfg["CONFIG_STATIC"] = "n" if cfg["CONFIG_STATIC"] == "y" else "y"
             else:
                 return
-        elif key in (ord("q"), ord("Q"), 27):
+        elif key in (ord("q"), ord("Q")):
             return
 
 
@@ -140,7 +140,7 @@ def configs_menu(stdscr, cfg):
             selected = (selected + 1) % 6
         elif key in (27, curses.KEY_LEFT):
             return
-        elif key in (ord("\n"), ord("\r"), ord(" ")):
+        elif key in (ord("\n"), ord("\r"), ord(" "), curses.KEY_ENTER):
             if selected == 0:
                 try:
                     i = OFF_TIMEOUTS.index(int(cfg["CONFIG_DEFAULT_OFF_TIMEOUT"]))
@@ -184,7 +184,7 @@ def apps_menu(stdscr, cfg):
             selected = (selected + 1) % 2
         elif key in (27, curses.KEY_LEFT):
             return
-        elif key in (ord("\n"), ord("\r"), ord(" ")):
+        elif key in (ord("\n"), ord("\r"), ord(" "), curses.KEY_ENTER):
             if selected == 0:
                 cfg["CONFIG_APP_TERM"] = "n" if cfg["CONFIG_APP_TERM"] == "y" else "y"
             else:

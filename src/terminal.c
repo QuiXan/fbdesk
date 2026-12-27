@@ -819,6 +819,8 @@ int terminal_touch_down(struct Ui *ui, int x, int y)
 
 int terminal_touch_move(struct Ui *ui, int x, int y)
 {
+    if (ui->screen != SCR_TERM)
+        return 0;
     if (ui->tab_close_confirm) {
         tab_confirm_select(ui, x, y);
         return 1;
@@ -887,6 +889,9 @@ int terminal_touch_move(struct Ui *ui, int x, int y)
 int terminal_touch_up(struct Ui *ui, int x, int y)
 {
     int ctl = ui->active_ctl, key = ui->active_key;
+
+    if (ui->screen != SCR_TERM)
+        return 0;
 
     (void)x;
     (void)y;

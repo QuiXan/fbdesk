@@ -31,7 +31,7 @@ GLIBC_LDFLAGS := $(TARGET_LDFLAGS)
 endif
 
 UI_SRC     := src/gfx.c src/sysinfo.c src/vt.c src/pty.c src/config.c \
-              src/theme.c src/ui_kit.c src/home.c src/keyboard.c src/terminal.c src/ui.c
+              src/theme.c src/ui_kit.c src/home.c src/wifi.c src/keyboard.c src/terminal.c src/ui.c
 TARGET_SRC := $(UI_SRC) src/input.c src/fbdev.c src/calib.c src/main.c
 
 .PHONY: all menuconfig musl sim test clean install

@@ -19,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.23"
+#define FBDESK_VERSION "0.24"
 
 static volatile sig_atomic_t g_stop;
 
@@ -345,6 +345,8 @@ int main(int argc, char **argv)
     }
     if (cfg.has_theme_accent)
         theme_set_accent_rgb(cfg.theme_accent);
+    if (cfg.has_wifi_backend)
+        ui.wifi_backend = cfg.wifi_backend;
     if (no_lock || !ui.lockscreen_enabled)
         ui.screen = SCR_HOME;
     if (cfg.has_brightness && cfg.brightness >= 1 &&
