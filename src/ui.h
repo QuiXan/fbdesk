@@ -160,6 +160,7 @@ struct Ui {
     int wake_touch_active;   /* a touch started while the screen was off */
     int wake_start_x, wake_start_y;
     long long wake_tap_ms;
+    long long wifi_net_press_ms;
     int saved_brightness;    /* brightness to restore on touch wake */
     int wake_brightness_pending; /* set by wake, applied after first frame */
     long long last_activity_ms;

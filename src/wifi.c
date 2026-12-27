@@ -18,6 +18,9 @@
 
 #define WIFI_CMD_OUT 16384
 
+static int android_sync_networks(void);
+static int android_sync_pending = 1;
+
 static const char *const backend_names[WIFI_BACKEND_COUNT] = {
     "wpa_cli", "iwctl",
 };
@@ -269,6 +272,43 @@ static int iface_is_up(const char *iface)
     return 0;
 }
 
+/* Android's Wi-Fi state is owned by WifiService, not by the netdev alone.
+ * Enabling the netdev with `ip link up` does not start wpa_supplicant_hisi,
+ * and disabling it can make the supplicant exit; use the framework command
+ * for the radio switch and only use wpa_cli for the connection details. */
+static int android_wifi_available(void)
+{
+    return access("/system/bin/cmd", X_OK) == 0;
+}
+
+static int android_wifi_state(int *enabled)
+{
+    char out[4096];
+    char *argv[] = { "cmd", "wifi", "status", NULL };
+
+    if (run_cmd_timeout(argv, out, sizeof(out), 800) != 0)
+        return 0;
+    if (strstr(out, "Wifi is disabled")) {
+        *enabled = 0;
+        return 1;
+    }
+    if (strstr(out, "Wifi is enabled")) {
+        *enabled = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static int wpa_cli_ping(void)
+{
+    char out[256];
+    char *argv[] = { "wpa_cli", "-i", (char *)wifi_interface(), "ping", NULL };
+
+    if (run_cmd_timeout(argv, out, sizeof(out), 300) != 0)
+        return 0;
+    return strstr(out, "PONG") != NULL;
+}
+
 static int hexval(int c)
 {
     if (c >= '0' && c <= '9')
@@ -312,14 +352,32 @@ static int status_wpa(struct WifiStatus *st)
     char out[WIFI_CMD_OUT], rawssid[WIFI_SSID_MAX];
     char *argv[] = { "wpa_cli", "-i", (char *)wifi_interface(), "status", NULL };
     int rc;
+    int android_en = -1;
 
+    if (android_wifi_available() && android_wifi_state(&android_en) &&
+        !android_en) {
+        memset(st, 0, sizeof(*st));
+        st->enabled = 0;
+        return 0;
+    }
+    if (android_wifi_available() && android_en != 0 && android_sync_pending) {
+        android_sync_pending = 0;
+        android_sync_networks();
+    }
     rc = run_cmd_timeout(argv, out, sizeof(out), 400);
-    if (rc == -2)
-        return WIFI_BACKEND_UNAVAILABLE;
-    if (rc != 0)
-        return -1;
+    if (rc == -2 || rc != 0) {
+        /* During Android's WiFi transition the interface can be marked
+         * enabled before the supplicant has finished starting.  Do not
+         * permanently disable the backend; report a transient empty state. */
+        if (android_en == 1) {
+            memset(st, 0, sizeof(*st));
+            st->enabled = 1;
+            return 0;
+        }
+        return rc == -2 ? WIFI_BACKEND_UNAVAILABLE : -1;
+    }
     memset(st, 0, sizeof(*st));
-    st->enabled = iface_is_up(wifi_interface());
+    st->enabled = (android_en == 1) ? 1 : iface_is_up(wifi_interface());
     rawssid[0] = 0;
     value_after(out, "ssid=", rawssid, sizeof(rawssid));
     decode_wpa_ssid(st->ssid, sizeof(st->ssid), rawssid);
@@ -387,6 +445,24 @@ int wifi_set_enabled(int backend, int on)
     case WIFI_BACKEND_WPA_CLI: {
         char *ip_argv[] = { "ip", "link", "set", (char *)wifi_interface(),
                             on ? "up" : "down", NULL };
+        if (android_wifi_available()) {
+            char *cmd_argv[] = { "cmd", "wifi", "set-wifi-enabled",
+                                 on ? "enabled" : "disabled", NULL };
+            if (run_cmd(cmd_argv, out, sizeof(out)) == 0) {
+                android_sync_pending = 1;
+                if (on) {
+                    int i;
+                    for (i = 0; i < 10; i++) {
+                        usleep(200000);
+                        if (wpa_cli_ping())
+                            break;
+                    }
+                } else {
+                    usleep(200000);
+                }
+                return 0;
+            }
+        }
         char *if_argv[] = { "ifconfig", (char *)wifi_interface(),
                             on ? "up" : "down", NULL };
         if (run_cmd(ip_argv, out, sizeof(out)) == 0)
@@ -734,16 +810,22 @@ static int wpa_find_network(const char *ssid, int *id_out)
     return 0;
 }
 
-static int wpa_key_mgmt_secure(const char *km)
+int wifi_network_saved(int backend, const char *ssid)
 {
-    if (!km || !km[0])
+    int found;
+
+    if (!ssid || !ssid[0])
         return 0;
-    return strcasecmp(km, "NONE") != 0;
+    if (backend == WIFI_BACKEND_WPA_CLI) {
+        found = wpa_find_network(ssid, NULL);
+        return found > 0;
+    }
+    return 0;
 }
 
 static int connect_wpa(const char *ssid, const char *password, int hidden)
 {
-    char out[16384], idbuf[32], qssid[256], qpsk[256], km[128];
+    char out[16384], idbuf[32], qssid[256], qpsk[256];
     char scan[16];
     char *add_argv[] = { "wpa_cli", "-i", (char *)wifi_interface(),
                          "add_network", NULL };
@@ -772,9 +854,6 @@ static int connect_wpa(const char *ssid, const char *password, int hidden)
             return -1;
         changed = 1;
     } else {
-        int have_km = wpa_get_network_value(id, "key_mgmt", km, sizeof(km)) == 0;
-        int cur_secure = have_km && wpa_key_mgmt_secure(km);
-
         if (hidden) {
             if (wpa_get_network_value(id, "scan_ssid", scan, sizeof(scan)) != 0 ||
                 strcmp(scan, "1") != 0) {
@@ -783,20 +862,16 @@ static int connect_wpa(const char *ssid, const char *password, int hidden)
                 changed = 1;
             }
         }
-        if (have_km && want_secure != cur_secure) {
-            if (want_secure) {
-                quote_wpa(qpsk, sizeof(qpsk), password);
-                if (wpa_set_network(id, "key_mgmt", "WPA-PSK") != 0 ||
-                    wpa_set_network(id, "psk", qpsk) != 0)
-                    return -1;
-            } else if (wpa_set_network(id, "key_mgmt", "NONE") != 0) {
+        /* A non-empty password means the user explicitly changed it
+         * (long press in the UI).  A NULL password on a saved network uses
+         * the password already stored by wpa_supplicant unchanged. */
+        if (password && password[0]) {
+            quote_wpa(qpsk, sizeof(qpsk), password);
+            if (wpa_set_network(id, "key_mgmt", "WPA-PSK") != 0 ||
+                wpa_set_network(id, "psk", qpsk) != 0)
                 return -1;
-            }
             changed = 1;
         }
-        /* For an existing secured entry the password is already stored.
-         * Do not rewrite wpa_supplicant.conf every time the user selects
-         * the same network. */
     }
     snprintf(idbuf, sizeof(idbuf), "%d", id);
     {
@@ -816,6 +891,234 @@ static int connect_wpa(const char *ssid, const char *password, int hidden)
         (void)run_cmd(argv, out, sizeof(out));
     }
     return 0;
+}
+
+
+static void xml_decode(char *dst, size_t n, const char *src)
+{
+    size_t j = 0;
+
+    while (*src && j + 1 < n) {
+        if (strncmp(src, "&quot;", 6) == 0) {
+            dst[j++] = '"';
+            src += 6;
+        } else if (strncmp(src, "&amp;", 5) == 0) {
+            dst[j++] = '&';
+            src += 5;
+        } else if (strncmp(src, "&lt;", 4) == 0) {
+            dst[j++] = '<';
+            src += 4;
+        } else if (strncmp(src, "&gt;", 4) == 0) {
+            dst[j++] = '>';
+            src += 4;
+        } else if (strncmp(src, "&apos;", 6) == 0) {
+            dst[j++] = '\'';
+            src += 6;
+        } else {
+            dst[j++] = *src++;
+        }
+    }
+    dst[j] = 0;
+}
+
+static int xml_tag_value(const char *start, const char *end, const char *name,
+                         char *out, size_t outsz)
+{
+    char pat[80], raw[512];
+    const char *p, *q;
+    size_t len;
+
+    snprintf(pat, sizeof(pat), "name=\"%s\"", name);
+    p = strstr(start, pat);
+    if (!p || p >= end)
+        return 0;
+    p += strlen(pat);
+    q = strchr(p, '>');
+    if (!q || q >= end)
+        return 0;
+    p = q + 1;
+    q = strstr(p, "</");
+    if (!q || q >= end)
+        return 0;
+    len = (size_t)(q - p);
+    if (len >= sizeof(raw))
+        len = sizeof(raw) - 1;
+    memcpy(raw, p, len);
+    raw[len] = 0;
+    xml_decode(out, outsz, raw);
+    return 1;
+}
+
+static int xml_bool_value(const char *start, const char *end, const char *name,
+                          int *out)
+{
+    char pat[80];
+    const char *p;
+
+    snprintf(pat, sizeof(pat), "name=\"%s\"", name);
+    p = strstr(start, pat);
+    if (!p || p >= end)
+        return 0;
+    p += strlen(pat);
+    p = strstr(p, "value=\"");
+    if (!p || p >= end)
+        return 0;
+    p += 7;
+    if (strncmp(p, "true", 4) == 0) {
+        *out = 1;
+        return 1;
+    }
+    if (strncmp(p, "false", 5) == 0) {
+        *out = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static void strip_xml_quotes(char *s)
+{
+    size_t n = strlen(s);
+
+    if (n >= 2 && s[0] == '"' && s[n - 1] == '"') {
+        memmove(s, s + 1, n - 2);
+        s[n - 2] = 0;
+    }
+}
+
+static char *read_android_wifi_config(size_t *lenp)
+{
+    static const char *const paths[] = {
+        "/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml",
+        "/data/misc/wifi/WifiConfigStore.xml",
+        NULL
+    };
+    int i;
+
+    for (i = 0; paths[i]; i++) {
+        FILE *f = fopen(paths[i], "re");
+        long sz;
+        char *buf;
+
+        if (!f)
+            continue;
+        if (fseek(f, 0, SEEK_END) != 0) {
+            fclose(f);
+            continue;
+        }
+        sz = ftell(f);
+        if (sz <= 0 || sz > 1024 * 1024) {
+            fclose(f);
+            continue;
+        }
+        rewind(f);
+        buf = malloc((size_t)sz + 1);
+        if (!buf) {
+            fclose(f);
+            return NULL;
+        }
+        if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+            free(buf);
+            fclose(f);
+            continue;
+        }
+        fclose(f);
+        buf[sz] = 0;
+        *lenp = (size_t)sz;
+        return buf;
+    }
+    return NULL;
+}
+
+/* Android keeps its saved Wi-Fi networks in WifiConfigStore.xml, while the
+ * vendor wpa_supplicant starts with an empty list when WifiService is not
+ * driving it.  Import the saved PSK networks once so the fbdesk UI can also
+ * offer password-less reconnect and long-press password changes. */
+static int android_sync_networks(void)
+{
+    char out[WIFI_CMD_OUT];
+    char *list_argv[] = { "wpa_cli", "-i", (char *)wifi_interface(),
+                          "list_networks", NULL };
+    char *buf;
+    size_t len = 0;
+    const char *p, *end;
+    int imported = 0, selected = -1, first = -1;
+
+    if (!android_wifi_available())
+        return 0;
+    if (run_cmd_timeout(list_argv, out, sizeof(out), 800) != 0)
+        return 0;
+    buf = read_android_wifi_config(&len);
+    if (!buf)
+        return 0;
+    (void)len;
+    p = strstr(buf, "<WifiConfiguration>");
+    while (p) {
+        char ssid[WIFI_SSID_MAX], ckey[256], psk[256];
+        char qssid[256], qpsk[256], idbuf[32];
+        int hidden = 0, recent = 0, id;
+        int secure = 0;
+
+        p += strlen("<WifiConfiguration>");
+        end = strstr(p, "</WifiConfiguration>");
+        if (!end)
+            break;
+        if (xml_tag_value(p, end, "SSID", ssid, sizeof(ssid)) &&
+            xml_tag_value(p, end, "ConfigKey", ckey, sizeof(ckey)) &&
+            xml_tag_value(p, end, "PreSharedKey", psk, sizeof(psk))) {
+            strip_xml_quotes(ssid);
+            strip_xml_quotes(psk);
+            if (strstr(ckey, "WPA_PSK"))
+                secure = 1;
+            else if (strstr(ckey, "WPA3_SAE") || strstr(ckey, "SAE"))
+                secure = 2;
+            if (secure && ssid[0] && psk[0]) {
+                xml_bool_value(p, end, "HiddenSSID", &hidden);
+                xml_bool_value(p, end, "IsMostRecentlyConnected", &recent);
+                if (wpa_find_network(ssid, &id) <= 0) {
+                    char *add_argv[] = { "wpa_cli", "-i",
+                                         (char *)wifi_interface(),
+                                         "add_network", NULL };
+                    if (run_cmd(add_argv, out, sizeof(out)) != 0)
+                        break;
+                    id = wpa_add_network_id(out);
+                    quote_wpa(qssid, sizeof(qssid), ssid);
+                    quote_wpa(qpsk, sizeof(qpsk), psk);
+                    if (id < 0 ||
+                        wpa_set_network(id, "ssid", qssid) != 0 ||
+                        wpa_set_network(id, "psk", qpsk) != 0 ||
+                        wpa_set_network(id, "key_mgmt",
+                                        secure == 2 ? "SAE" : "WPA-PSK") != 0)
+                        break;
+                    if (hidden)
+                        (void)wpa_set_network(id, "scan_ssid", "1");
+                    snprintf(idbuf, sizeof(idbuf), "%d", id);
+                    {
+                        char *arg[] = { "wpa_cli", "-i",
+                                        (char *)wifi_interface(),
+                                        "enable_network", idbuf, NULL };
+                        (void)run_cmd(arg, out, sizeof(out));
+                    }
+                    if (first < 0)
+                        first = id;
+                    imported++;
+                }
+                if (recent)
+                    selected = id;
+            }
+        }
+        p = end + strlen("</WifiConfiguration>");
+    }
+    free(buf);
+    if (selected < 0)
+        selected = first;
+    if (selected >= 0) {
+        char idbuf[32];
+        char *arg[] = { "wpa_cli", "-i", (char *)wifi_interface(),
+                        "select_network", idbuf, NULL };
+        snprintf(idbuf, sizeof(idbuf), "%d", selected);
+        (void)run_cmd(arg, out, sizeof(out));
+    }
+    return imported;
 }
 
 static int connect_iwctl(const char *ssid, const char *password, int hidden)

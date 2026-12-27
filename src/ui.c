@@ -297,6 +297,7 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     ui->wake_touch_active = 0;
     ui->wake_start_x = ui->wake_start_y = 0;
     ui->wake_tap_ms = 0;
+    ui->wifi_net_press_ms = 0;
     theme_set_accent_index(CONFIG_DEFAULT_THEME_ACCENT);
     terminal_init(ui);
     home_layout(ui);
@@ -2384,6 +2385,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
             if (rect_contains(&ui->wifi_net_rect[i], x, y)) {
                 ui->active_ctl = CTL_WIFI_NET;
                 ui->active_key = i;
+                ui->wifi_net_press_ms = ui_now_ms();
                 ui_mark_all(ui);
                 return;
             }
@@ -2898,10 +2900,15 @@ void ui_touch_up(struct Ui *ui, int x, int y)
     case CTL_WIFI_NET:
         if (ui->screen == SCR_SETTINGS && ui->settings_page == 3 &&
             key >= 0 && key < ui->wifi_count) {
+            const struct WifiNetwork *net = &ui->wifi_networks[key];
+            int saved = ui->wifi_backend >= 0 &&
+                        wifi_network_saved(ui->wifi_backend, net->ssid);
+            long long held = ui_now_ms() - ui->wifi_net_press_ms;
+
             ui->wifi_selected_net = key;
             ui->wifi_password_len = 0;
             ui->wifi_password[0] = 0;
-            if (ui->wifi_networks[key].secured)
+            if (held >= 600 || (net->secured && !saved))
                 wifi_begin_password(ui, key);
             else
                 wifi_connect_selected(ui);

@@ -28,6 +28,7 @@ struct WifiStatus {
 const char *wifi_backend_name(int backend);
 int wifi_backend_available(int backend);
 int wifi_default_backend(void);
+int wifi_network_saved(int backend, const char *ssid);
 
 /* Query radio state and current SSID.  Returns 0 on success, -1 if the
  * backend command is missing or fails. */
