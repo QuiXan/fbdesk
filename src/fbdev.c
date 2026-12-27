@@ -93,7 +93,11 @@ static int try_open(struct FbDev *fb, const char *path, char *err, size_t errlen
      * With a single pan at open, later drawing into the mmap'ed buffer
      * can stay invisible on the panel even though /dev/fb0 reads back
      * the new picture.  Pan after every present for those drivers. */
-    fb->pan_each = strstr(fix.id, "mtk") != NULL;
+    /* Huawei's hisi_fb also needs a pan after a blank/unblank cycle:
+     * hisifb_backlight_cancel() clears bl_updated and the backlight is only
+     * re-applied from the pan_display -> bl_update path. */
+    fb->pan_each = strstr(fix.id, "mtk") != NULL ||
+                   strstr(fix.id, "hisi") != NULL;
     {
         const char *pan_env = getenv("FBDESK_PAN_EACH");
         if (pan_env)

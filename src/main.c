@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.31"
+#define FBDESK_VERSION "0.32"
 
 static volatile sig_atomic_t g_stop;
 
@@ -452,10 +452,16 @@ desktop_loop:
         time_t now;
 
         if (!fb.blank_failed && fb.blanked != (ui.screen_off ? 1 : 0)) {
+            int was_blanked = fb.blanked;
             if (fbdev_blank(&fb, ui.screen_off) != 0) {
                 fprintf(stderr, "fbdesk: FBIOBLANK %s failed: %s\n",
                         ui.screen_off ? "powerdown" : "unblank",
                         strerror(errno));
+            } else if (was_blanked && !ui.screen_off &&
+                       ui.sys.bright.available && ui.saved_brightness > 0) {
+                /* Re-apply after the panel is back on; writing while the
+                 * panel is off is ignored/deferred by some fbdev drivers. */
+                sysinfo_set_brightness_raw(&ui.sys, ui.saved_brightness);
             }
         }
         if (ui.dirty_valid && !ui.screen_off) {

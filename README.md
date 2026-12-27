@@ -108,7 +108,10 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   `MTKFB_POWEROFF` / `MTKFB_POWERON` 私有 ioctl。实测 MTK 私有断电会让
   双击亮屏延迟或失效，因此默认**不**使用这条回退；只有显式传入
   `--mtk-fb-blank` 才启用，接受触控唤醒异常时可用于测试。标准
-  `FBIOBLANK` 失败且没有启用 MTK 回退时，退回纯背光方案。
+  `FBIOBLANK` 失败且没有启用 MTK 回退时，退回纯背光方案。华为 `hisi_fb`
+  在 `FBIOBLANK` 后会把 `bl_updated` 清 0，必须靠一次 `pan_display` 的
+  `bl_update` 路径重新应用背光；fbdesk 对 hisi 也每帧 pan，并在 unblank
+  后重写亮度，否则会出现“背光已恢复但面板全黑”。
 - 电源键：自动寻找带 `KEY_POWER` 的 evdev（华为通常是 `hisi_on`），默认
   `EVIOCGRAB` 独占；短按切换熄屏/亮屏。熄屏后不再依赖触摸唤醒，按一下
   实体电源键即可恢复并回到锁屏；也可以用它主动熄屏。可用 `--power-key PATH`
