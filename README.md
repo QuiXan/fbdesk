@@ -109,6 +109,10 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   双击亮屏延迟或失效，因此默认**不**使用这条回退；只有显式传入
   `--mtk-fb-blank` 才启用，接受触控唤醒异常时可用于测试。标准
   `FBIOBLANK` 失败且没有启用 MTK 回退时，退回纯背光方案。
+- 电源键：自动寻找带 `KEY_POWER` 的 evdev（华为通常是 `hisi_on`），默认
+  `EVIOCGRAB` 独占；短按切换熄屏/亮屏。熄屏后不再依赖触摸唤醒，按一下
+  实体电源键即可恢复并回到锁屏；也可以用它主动熄屏。可用 `--power-key PATH`
+  指定设备，或用 `--no-power-key` 关闭。双击亮屏仍然保留。
 - 顶部状态栏：桌面/终端/设置页显示时间（带秒）、IP 和电池；**锁屏时**
   只保留电池，时间和 IP 隐藏。状态栏、应用标题栏和终端标签栏共用同一高度
   （默认屏幕高度的 7%，可在设置页调整）。电池从
@@ -311,6 +315,8 @@ TZ=Asia/Shanghai fbdesk --fb /dev/fb0 --grab
 --reset-touch-area 删除已保存的触摸区域校准，恢复使用整个面板
 --no-wake-lock     不申请 wake_lock
 --mtk-fb-blank     启用 MTK 私有显示断电（会破坏双击亮屏，默认关闭）
+--power-key PATH   指定电源键 evdev（默认自动扫描 KEY_POWER）
+--no-power-key     不抢占/处理电源键
 ```
 
 `Ctrl-C`、`SIGTERM` 或 `kill` 退出；退出时会恢复触摸 grab、释放
@@ -406,7 +412,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
    反推 flip-x/flip-y（交换由长宽比决定），自动保存到配置。
 3. **应用启动区**：扫描一个目录中的可执行脚本并显示成方块，提供比
    term/setting/calib 更多的入口。
-4. **硬件按键**：音量键调亮度/翻历史，电源键锁屏；USB 键盘/鼠标支持。
+4. **硬件按键**：音量键调亮度/翻历史；USB 键盘/鼠标支持。
 5. **状态栏增强**：Wi-Fi 信号/SSID、充电功率、温度、CPU 占用；电池历史
    曲线。
 6. **横屏 UI 和 90° 旋转**：设备天然横屏或需要旋转安装时，界面和触摸

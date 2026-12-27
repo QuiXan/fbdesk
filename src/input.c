@@ -519,6 +519,103 @@ static void print_flags(void *out, const char *label,
     fprintf(f, "\n");
 }
 
+int power_key_open(struct PowerKey *pk, const char *forced, int grab,
+                   char *err, size_t errlen)
+{
+    glob_t g;
+    size_t i;
+    int fd = -1;
+    char path[64] = "";
+
+    memset(pk, 0, sizeof(*pk));
+    pk->fd = -1;
+    if (forced) {
+        fd = open_node(forced);
+        if (fd < 0) {
+            snprintf(err, errlen, "%s: %s", forced, strerror(errno));
+            return -1;
+        }
+        snprintf(path, sizeof(path), "%s", forced);
+    } else if (glob("/dev/input/event*", 0, NULL, &g) == 0) {
+        for (i = 0; i < g.gl_pathc; i++) {
+            unsigned char keybits[(KEY_MAX / 8) + 1];
+            int f;
+
+            memset(keybits, 0, sizeof(keybits));
+            f = open_node(g.gl_pathv[i]);
+            if (f < 0)
+                continue;
+            if (ioctl(f, EVIOCGBIT(EV_KEY, sizeof(keybits)), keybits) >= 0 &&
+                test_bit(keybits, KEY_POWER)) {
+                fd = f;
+                snprintf(path, sizeof(path), "%.63s", g.gl_pathv[i]);
+                break;
+            }
+            close(f);
+        }
+        globfree(&g);
+    }
+    if (fd < 0) {
+        snprintf(err, errlen, "no input device with KEY_POWER");
+        return -1;
+    }
+    if (ioctl(fd, EVIOCGNAME(sizeof(pk->name) - 1), pk->name) < 0)
+        pk->name[0] = 0;
+    pk->name[sizeof(pk->name) - 1] = 0;
+    if (grab) {
+        if (ioctl(fd, EVIOCGRAB, 1) == 0)
+            pk->grabbed = 1;
+        else
+            fprintf(stderr, "fbdesk: power key EVIOCGRAB %s: %s (continuing)\n",
+                    path, strerror(errno));
+    }
+    pk->fd = fd;
+    snprintf(pk->path, sizeof(pk->path), "%s", path);
+    return 0;
+}
+
+int power_key_read(struct PowerKey *pk)
+{
+    int presses = 0;
+
+    if (pk->fd < 0)
+        return 0;
+    for (;;) {
+        struct input_event evs[16];
+        ssize_t r, bytes;
+        int i;
+
+        r = read(pk->fd, evs, sizeof(evs));
+        if (r < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (r == 0)
+            break;
+        bytes = r / (ssize_t)sizeof(struct input_event);
+        for (i = 0; i < (int)bytes; i++) {
+            if (evs[i].type == EV_KEY && evs[i].code == KEY_POWER &&
+                evs[i].value == 1)
+                presses++;
+        }
+        if (r < (ssize_t)sizeof(evs))
+            break;
+    }
+    return presses;
+}
+
+void power_key_close(struct PowerKey *pk)
+{
+    if (pk->fd >= 0) {
+        if (pk->grabbed)
+            ioctl(pk->fd, EVIOCGRAB, 0);
+        close(pk->fd);
+    }
+    memset(pk, 0, sizeof(*pk));
+    pk->fd = -1;
+}
+
 void touch_scan_report(void *out)
 {
     FILE *f = out;

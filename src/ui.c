@@ -373,6 +373,29 @@ static void enter_screen_off(struct Ui *ui)
     ui_clear_dirty(ui);
 }
 
+static void wake_screen(struct Ui *ui)
+{
+    ui->wake_tap_armed = 0;
+    ui->wake_touch_active = 0;
+    ui->screen_off = 0;
+    if (ui->sys.bright.available && ui->saved_brightness > 0)
+        sysinfo_set_brightness_raw(&ui->sys, ui->saved_brightness);
+    ui->dimmed = 0;
+    if (ui->lockscreen_enabled)
+        relock_now(ui);
+    terminal_cursor_reset(ui);
+    ui->last_activity_ms = ui_now_ms();
+    ui_mark_all(ui);
+}
+
+void ui_power_key(struct Ui *ui)
+{
+    if (ui->screen_off)
+        wake_screen(ui);
+    else
+        enter_screen_off(ui);
+}
+
 int ui_tick(struct Ui *ui, time_t now)
 {
     int changed = 0, status_changed = 0;
@@ -2134,16 +2157,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         long long now = ui_now_ms();
 
         if (ui->wake_tap_armed && now - ui->wake_tap_ms <= WAKE_DOUBLE_TAP_MS) {
-            ui->wake_tap_armed = 0;
-            ui->wake_touch_active = 0;
-            ui->screen_off = 0;
-            if (ui->sys.bright.available && ui->saved_brightness > 0)
-                sysinfo_set_brightness_raw(&ui->sys, ui->saved_brightness);
-            ui->dimmed = 0;
-            if (ui->lockscreen_enabled)
-                relock_now(ui);
-            terminal_cursor_reset(ui);
-            ui_mark_all(ui);
+            wake_screen(ui);
             return;
         }
         ui->wake_tap_armed = 0;   /* stale first tap, if any */

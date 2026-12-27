@@ -61,6 +61,18 @@ int touch_open(struct TouchDev *td, const char *forced, int sw, int sh,
                char *err, size_t errlen);
 int touch_read(struct TouchDev *td, struct TouchEvent *out, int max);
 void touch_close(struct TouchDev *td);
+
+struct PowerKey {
+    int fd;
+    int grabbed;
+    char path[64];
+    char name[80];
+};
+
+int power_key_open(struct PowerKey *pk, const char *forced, int grab,
+                   char *err, size_t errlen);
+int power_key_read(struct PowerKey *pk);
+void power_key_close(struct PowerKey *pk);
 /* Diagnostic dump of every /dev/input/event* node (used by --scan-input). */
 void touch_scan_report(void *out);
 

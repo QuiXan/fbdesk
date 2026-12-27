@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.30"
+#define FBDESK_VERSION "0.31"
 
 static volatile sig_atomic_t g_stop;
 
@@ -140,6 +140,8 @@ static void usage(FILE *f)
 "  --reset-touch-area forget saved calibration and use the whole panel\n"
 "  --no-wake-lock     do not hold /sys/power/wake_lock\n"
 "  --mtk-fb-blank     use MTK private display poweroff (may break double-tap wake)\n"
+"  --power-key PATH   power-button evdev (default: auto-scan KEY_POWER)\n"
+"  --no-power-key     do not grab/handle the power button\n"
 "  -h, --help         show this help\n"
 "  -v, --version      show version\n"
 "\n"
@@ -151,8 +153,9 @@ static void usage(FILE *f)
 
 int main(int argc, char **argv)
 {
-    const char *fb_path = NULL, *touch_path = NULL;
+    const char *fb_path = NULL, *touch_path = NULL, *power_key_path = NULL;
     int grab = 0, no_touch = 0, no_wake = 0, debug_touch = 0, no_lock = 0;
+    int no_power_key = 0;
     int allow_mtk_blank = 0;
     int calibrate = 0, reset_area = 0;
     int swap_req = -1, flip_x = 0, flip_y = 0;
@@ -160,6 +163,7 @@ int main(int argc, char **argv)
     int wake_locked = 0;
     struct FbDev fb;
     struct TouchDev td;
+    struct PowerKey pk;
     struct UiHwInfo hw;
     struct Ui ui;
     struct FbdeskConfig cfg;
@@ -170,7 +174,8 @@ int main(int argc, char **argv)
     enum {
         OPT_SWAP = 1000, OPT_NOSWAP, OPT_FLIPX, OPT_FLIPY, OPT_NOTOUCH,
         OPT_NOWAKE, OPT_BRIGHT, OPT_SCAN, OPT_DEBUG_TOUCH, OPT_NOLOCK,
-        OPT_CALIBRATE, OPT_RESET_AREA, OPT_MTK_FB_BLANK
+        OPT_CALIBRATE, OPT_RESET_AREA, OPT_MTK_FB_BLANK,
+        OPT_POWER_KEY, OPT_NO_POWER_KEY
     };
     static const struct option longopts[] = {
         { "fb", required_argument, NULL, 'f' },
@@ -189,6 +194,8 @@ int main(int argc, char **argv)
         { "calibrate", no_argument, NULL, OPT_CALIBRATE },
         { "reset-touch-area", no_argument, NULL, OPT_RESET_AREA },
         { "mtk-fb-blank", no_argument, NULL, OPT_MTK_FB_BLANK },
+        { "power-key", required_argument, NULL, OPT_POWER_KEY },
+        { "no-power-key", no_argument, NULL, OPT_NO_POWER_KEY },
         { "help", no_argument, NULL, 'h' },
         { "version", no_argument, NULL, 'v' },
         { NULL, 0, NULL, 0 }
@@ -230,6 +237,12 @@ int main(int argc, char **argv)
         case OPT_MTK_FB_BLANK:
             allow_mtk_blank = 1;
             break;
+        case OPT_POWER_KEY:
+            power_key_path = optarg;
+            break;
+        case OPT_NO_POWER_KEY:
+            no_power_key = 1;
+            break;
         case 'h': usage(stdout); return 0;
         case 'v': printf("fbdesk " FBDESK_VERSION "\n"); return 0;
         default: usage(stderr); return 2;
@@ -266,6 +279,8 @@ int main(int argc, char **argv)
 
     memset(&td, 0, sizeof(td));
     td.fd = -1;
+    memset(&pk, 0, sizeof(pk));
+    pk.fd = -1;
     if (fbdev_open(&fb, fb_path, err, sizeof(err)) != 0) {
         fprintf(stderr, "fbdesk: framebuffer: %s\n", err);
         fprintf(stderr, "fbdesk: need a 16/24/32bpp fbdev device and root; "
@@ -319,6 +334,12 @@ int main(int argc, char **argv)
         }
     } else {
         snprintf(hw.touch_summary, sizeof(hw.touch_summary), "disabled");
+    }
+
+    if (!no_power_key) {
+        if (power_key_open(&pk, power_key_path, 1, err, sizeof(err)) != 0) {
+            fprintf(stderr, "fbdesk: power key: %s\n", err);
+        }
     }
 
     if (cfg.has_language)
@@ -409,6 +430,12 @@ int main(int argc, char **argv)
     } else {
         fprintf(stderr, "  touch: none\n");
     }
+    if (pk.fd >= 0) {
+        fprintf(stderr, "  power key %s: \"%s\"%s\n", pk.path, pk.name,
+                pk.grabbed ? " (grabbed)" : "");
+    } else {
+        fprintf(stderr, "  power key: none\n");
+    }
     fprintf(stderr, "  battery: %s; backlight: %s; network: %s\n",
             ui.sys.bat.present ? ui.sys.bat.status : "not present",
             ui.sys.bright.available ? ui.sys.bright.path : "not found",
@@ -416,8 +443,9 @@ int main(int argc, char **argv)
 
 desktop_loop:
     while (!g_stop) {
-        struct pollfd pfd[1 + TERM_MAX_TABS];
+        struct pollfd pfd[2 + TERM_MAX_TABS];
         int nfds = 1;
+        int power_idx = -1;
         int pr;
         int tab_poll = 0;
         int ti;
@@ -466,6 +494,13 @@ desktop_loop:
                 nfds++;
             }
         }
+        if (pk.fd >= 0) {
+            power_idx = nfds;
+            pfd[nfds].fd = pk.fd;
+            pfd[nfds].events = POLLIN;
+            pfd[nfds].revents = 0;
+            nfds++;
+        }
         pr = poll(pfd, nfds,
                   ui.screen_off ? 1000 :
                   (ui.dirty_valid ? 5 :
@@ -512,6 +547,14 @@ desktop_loop:
             }
             if (ui.calib_requested || ui.power_action)
                 break;
+        }
+        if (power_idx >= 0 && (pfd[power_idx].revents & POLLIN)) {
+            int presses = power_key_read(&pk);
+            while (presses-- > 0) {
+                if (debug_touch)
+                    fprintf(stderr, "power key\n");
+                ui_power_key(&ui);
+            }
         }
         for (ti = 0; ti < tab_poll; ti++) {
             int pi = 1 + ti;
@@ -622,6 +665,7 @@ desktop_loop:
          * frame on screen after the program exits. */
         fbdev_clear(&fb);
         ui_free(&ui);
+        power_key_close(&pk);
         touch_close(&td);
         fbdev_close(&fb);
     }
