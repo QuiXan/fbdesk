@@ -312,7 +312,9 @@ TZ=Asia/Shanghai fbdesk --fb /dev/fb0 --grab
 ```
 
 **不要和 Android SystemUI 同时画同一个 framebuffer**，否则会互相覆盖。
-请在 Android 显示/输入服务已停止的容器里运行，或把它作为唯一的 UI。
+在 Android 上可以传 `--stop-android` 自动停止 SurfaceFlinger，退出时再
+把它恢复；不需要额外停 `vendor.hwcomposer-2-2`、display HAL 或
+displayengine HAL，它们可以保留运行。
 `--grab` 会独占触摸节点（`EVIOCGRAB`），适合 Android 仍在运行输入服务
 但桌面要接管触摸的情况；如果 Android 已经不读触摸，不加也可以。
 
