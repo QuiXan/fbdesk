@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.28"
+#define FBDESK_VERSION "0.29"
 
 static volatile sig_atomic_t g_stop;
 
@@ -139,6 +139,7 @@ static void usage(FILE *f)
 "  --calibrate        run the full-screen '+' touch-area calibration, then reload\n"
 "  --reset-touch-area forget saved calibration and use the whole panel\n"
 "  --no-wake-lock     do not hold /sys/power/wake_lock\n"
+"  --mtk-fb-blank     use MTK private display poweroff (may break double-tap wake)\n"
 "  -h, --help         show this help\n"
 "  -v, --version      show version\n"
 "\n"
@@ -152,6 +153,7 @@ int main(int argc, char **argv)
 {
     const char *fb_path = NULL, *touch_path = NULL;
     int grab = 0, no_touch = 0, no_wake = 0, debug_touch = 0, no_lock = 0;
+    int allow_mtk_blank = 0;
     int calibrate = 0, reset_area = 0;
     int swap_req = -1, flip_x = 0, flip_y = 0;
     int brightness = -1;
@@ -168,7 +170,7 @@ int main(int argc, char **argv)
     enum {
         OPT_SWAP = 1000, OPT_NOSWAP, OPT_FLIPX, OPT_FLIPY, OPT_NOTOUCH,
         OPT_NOWAKE, OPT_BRIGHT, OPT_SCAN, OPT_DEBUG_TOUCH, OPT_NOLOCK,
-        OPT_CALIBRATE, OPT_RESET_AREA
+        OPT_CALIBRATE, OPT_RESET_AREA, OPT_MTK_FB_BLANK
     };
     static const struct option longopts[] = {
         { "fb", required_argument, NULL, 'f' },
@@ -186,6 +188,7 @@ int main(int argc, char **argv)
         { "no-lock", no_argument, NULL, OPT_NOLOCK },
         { "calibrate", no_argument, NULL, OPT_CALIBRATE },
         { "reset-touch-area", no_argument, NULL, OPT_RESET_AREA },
+        { "mtk-fb-blank", no_argument, NULL, OPT_MTK_FB_BLANK },
         { "help", no_argument, NULL, 'h' },
         { "version", no_argument, NULL, 'v' },
         { NULL, 0, NULL, 0 }
@@ -223,6 +226,9 @@ int main(int argc, char **argv)
             break;
         case OPT_RESET_AREA:
             reset_area = 1;
+            break;
+        case OPT_MTK_FB_BLANK:
+            allow_mtk_blank = 1;
             break;
         case 'h': usage(stdout); return 0;
         case 'v': printf("fbdesk " FBDESK_VERSION "\n"); return 0;
@@ -267,6 +273,7 @@ int main(int argc, char **argv)
         return 1;
     }
 
+    fb.allow_mtk_blank = allow_mtk_blank;
     config_load(&cfg);
     if (reset_area) {
         touch_area_reset();
@@ -546,6 +553,7 @@ desktop_loop:
                 ui_free(&ui);
                 return 1;
             }
+            fb.allow_mtk_blank = allow_mtk_blank;
             config_load(&cfg);
             fbdev_clear(&fb);
             if (cfg.has_area) {

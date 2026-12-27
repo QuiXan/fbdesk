@@ -248,7 +248,7 @@ int fbdev_blank(struct FbDev *fb, int blank)
     if (fb->blank_kind == 0) {
         if (ioctl(fb->fd, FBIOBLANK, mode) == 0) {
             fb->blank_kind = 1;
-        } else if (strstr(fb->id, "mtk") &&
+        } else if (strstr(fb->id, "mtk") && fb->allow_mtk_blank &&
                    mtkfb_power_ioctl(fb->fd, blank) == 0) {
             fb->blank_kind = 2;
         } else {

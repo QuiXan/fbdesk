@@ -105,8 +105,10 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   的 `FB_BLANK_POWERDOWN`，不只是把背光调暗；唤醒时 `FB_BLANK_UNBLANK`
   并全量重绘。华为 Kirin710 的 `hisi_fb` 实现了 `fb_blank`；Hermes 实际
   使用的 MTK `mt6795/videox/mtkfb.c` 没有 `fb_blank`，但提供
-  `MTKFB_POWEROFF` / `MTKFB_POWERON` 私有 ioctl，fbdesk 会在
-  `FBIOBLANK` 返回 `EINVAL` 时自动回退到它。两者都失败时才退回纯背光方案。
+  `MTKFB_POWEROFF` / `MTKFB_POWERON` 私有 ioctl。实测 MTK 私有断电会让
+  双击亮屏延迟或失效，因此默认**不**使用这条回退；只有显式传入
+  `--mtk-fb-blank` 才启用，接受触控唤醒异常时可用于测试。标准
+  `FBIOBLANK` 失败且没有启用 MTK 回退时，退回纯背光方案。
 - 顶部状态栏：桌面/终端/设置页显示时间（带秒）、IP 和电池；**锁屏时**
   只保留电池，时间和 IP 隐藏。状态栏、应用标题栏和终端标签栏共用同一高度
   （默认屏幕高度的 7%，可在设置页调整）。电池从
@@ -306,6 +308,7 @@ TZ=Asia/Shanghai fbdesk --fb /dev/fb0 --grab
 --calibrate        以整屏画“十”的方式重新校准可触摸区域，保存后重载桌面
 --reset-touch-area 删除已保存的触摸区域校准，恢复使用整个面板
 --no-wake-lock     不申请 wake_lock
+--mtk-fb-blank     启用 MTK 私有显示断电（会破坏双击亮屏，默认关闭）
 ```
 
 `Ctrl-C`、`SIGTERM` 或 `kill` 退出；退出时会恢复触摸 grab、释放

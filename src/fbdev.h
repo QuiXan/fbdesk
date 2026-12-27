@@ -21,6 +21,7 @@ struct FbDev {
     int blanked;
     int blank_failed;
     int blank_kind;          /* 0=unknown, 1=FBIOBLANK, 2=MTKFB_POWER* */
+    int allow_mtk_blank;     /* opt-in: MTK private poweroff breaks touch wake */
     int phys_w, phys_h;      /* full panel, while gfx.w/h is the usable area */
 };
 
