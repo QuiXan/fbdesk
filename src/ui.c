@@ -288,6 +288,7 @@ void ui_init(struct Ui *ui, int w, int h, const struct UiHwInfo *hw)
     ui->screen_off = 0;
     ui->off_timeout = CONFIG_DEFAULT_OFF_TIMEOUT;
     ui->lockscreen_enabled = CONFIG_DEFAULT_LOCK_SCREEN ? 1 : 0;
+    ui->double_tap_wake = 1;
     ui->wifi_backend = WIFI_BACKEND_NONE;
     ui->dimmed = 0;
     ui->saved_brightness = 0;
@@ -1325,6 +1326,11 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
     ui->set_root_lock.w = w;
     ui->set_root_lock.h = card_h;
     y += card_h + gap;
+    ui->set_root_dt2w.x = x0;
+    ui->set_root_dt2w.y = y;
+    ui->set_root_dt2w.w = w;
+    ui->set_root_dt2w.h = card_h;
+    y += card_h + gap;
     ui->set_root_system.x = x0;
     ui->set_root_system.y = y;
     ui->set_root_system.w = w;
@@ -1399,6 +1405,22 @@ static void render_settings_root(struct Ui *ui, struct Gfx *g)
         ui->lock_switch_rect.w = sw;
         ui->lock_switch_rect.h = sh;
         ui_kit_switch(ui, g, sx, sy, sw, sh, ui->lockscreen_enabled);
+    }
+
+    ui_kit_card(ui, g, &ui->set_root_dt2w,
+                       ui->active_ctl == CTL_DT2W_SWITCH);
+    gfx_text(g, ui->set_root_dt2w.x + 10 * u,
+             ui->set_root_dt2w.y + (card_h - 16 * u) / 2,
+             T("double tap wake"), u, fg);
+    {
+        int sw = 42 * u, sh = 20 * u;
+        int sx = ui->set_root_dt2w.x + ui->set_root_dt2w.w - 10 * u - sw;
+        int sy = ui->set_root_dt2w.y + (card_h - sh) / 2;
+        ui->dt2w_switch_rect.x = sx;
+        ui->dt2w_switch_rect.y = sy;
+        ui->dt2w_switch_rect.w = sw;
+        ui->dt2w_switch_rect.h = sh;
+        ui_kit_switch(ui, g, sx, sy, sw, sh, ui->double_tap_wake);
     }
 
     ui_kit_card(ui, g, &ui->set_root_system,
@@ -2169,6 +2191,11 @@ void ui_touch_down(struct Ui *ui, int x, int y)
     if (ui->screen_off) {
         long long now = ui_now_ms();
 
+        if (!ui->double_tap_wake) {
+            ui->wake_tap_armed = 0;
+            ui->wake_touch_active = 0;
+            return;
+        }
         if (ui->wake_tap_armed && now - ui->wake_tap_ms <= WAKE_DOUBLE_TAP_MS) {
             wake_screen(ui);
             return;
@@ -2259,6 +2286,10 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         } else if (rect_contains(&ui->set_root_lock, x, y) ||
                    rect_contains(&ui->lock_switch_rect, x, y)) {
             ui->active_ctl = CTL_LOCKSWITCH;
+            ui_mark_all(ui);
+        } else if (rect_contains(&ui->set_root_dt2w, x, y) ||
+                   rect_contains(&ui->dt2w_switch_rect, x, y)) {
+            ui->active_ctl = CTL_DT2W_SWITCH;
             ui_mark_all(ui);
         } else if (rect_contains(&ui->set_root_system, x, y)) {
             ui->active_ctl = CTL_SET_SYSTEM;
@@ -2528,6 +2559,13 @@ void ui_touch_move(struct Ui *ui, int x, int y)
             return;
         ui->active_ctl = CTL_NONE;
         return;
+    case CTL_DT2W_SWITCH:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 0 &&
+            (rect_contains(&ui->set_root_dt2w, x, y) ||
+             rect_contains(&ui->dt2w_switch_rect, x, y)))
+            return;
+        ui->active_ctl = CTL_NONE;
+        return;
     case CTL_WIFI_SWITCH:
         if (ui->settings_page == 0) {
             if (!rect_contains(&ui->wifi_switch_rect, x, y)) {
@@ -2724,6 +2762,11 @@ void ui_touch_up(struct Ui *ui, int x, int y)
     (void)y;
     ui->last_activity_ms = ui_now_ms();
     if (ui->screen_off) {
+        if (!ui->double_tap_wake) {
+            ui->wake_tap_armed = 0;
+            ui->wake_touch_active = 0;
+            return;
+        }
         if (ui->wake_touch_active) {
             ui->wake_touch_active = 0;
             ui->wake_tap_armed = 1;
@@ -2926,6 +2969,15 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             ui->lockscreen_enabled = !ui->lockscreen_enabled;
             if (ui->persist)
                 config_update_lock_screen(ui->lockscreen_enabled);
+            ui_mark_all(ui);
+        }
+        break;
+    case CTL_DT2W_SWITCH:
+        if (ui->screen == SCR_SETTINGS) {
+            ui->double_tap_wake = !ui->double_tap_wake;
+            ui->wake_tap_armed = 0;
+            if (ui->persist)
+                config_update_double_tap_wake(ui->double_tap_wake);
             ui_mark_all(ui);
         }
         break;

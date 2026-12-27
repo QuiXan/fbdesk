@@ -41,6 +41,7 @@ enum UiControl {
     CTL_SLIDER,
     CTL_TIMEOUT,
     CTL_LOCKSWITCH,
+    CTL_DT2W_SWITCH,
     CTL_SCROLL,
     CTL_SCROLLBAR,
     CTL_LOCK,
@@ -107,6 +108,7 @@ struct Ui {
     int power_menu;          /* 0 none, 1 power menu, 2/3 confirm reboot/off */
     int power_action;        /* 1 reboot, 2 power off; main executes it */
     int lockscreen_enabled;  /* 0 = skip lock screen on startup and idle */
+    int double_tap_wake;     /* 1 = double-tap wakes the screen */
     int settings_page;       /* 0 root, 1 display, 2 system, 3 wifi */
     int status_margin_left;  /* percent added on the left of status content */
     int status_margin_right; /* percent added on the right of status content */
@@ -189,8 +191,9 @@ struct Ui {
     struct Rect timeout_rect;
     struct Rect batt_rect;
     struct Rect pwr_panel, pwr_btn[4], pwr_cancel, pwr_ok;
-    struct Rect lock_switch_rect;
+    struct Rect lock_switch_rect, dt2w_switch_rect;
     struct Rect set_root_wifi, set_root_display, set_root_lock, set_root_system;
+    struct Rect set_root_dt2w;
     struct Rect set_root_language;
     struct Rect wifi_switch_rect, wifi_page_switch_rect;
     struct Rect wifi_backend_rect[WIFI_BACKEND_COUNT];

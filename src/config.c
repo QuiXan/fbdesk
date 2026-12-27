@@ -106,6 +106,16 @@ static int load_file(const char *path, struct FbdeskConfig *cfg)
                 cfg->has_lock_screen = 1;
                 found = 1;
             }
+        } else if (strncmp(p, "double_tap_wake", 15) == 0) {
+            int v;
+            p += 15;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '=') p++;
+            if (sscanf(p, "%d", &v) == 1) {
+                cfg->double_tap_wake = v != 0;
+                cfg->has_double_tap_wake = 1;
+                found = 1;
+            }
         } else if (strncmp(p, "bar_height", 10) == 0) {
             int v;
             p += 10;
@@ -231,6 +241,9 @@ int config_save(const struct FbdeskConfig *cfg)
             fprintf(f, "off_timeout=%d\n", cfg->off_timeout);
         if (cfg->has_lock_screen)
             fprintf(f, "lock_screen=%d\n", cfg->lock_screen ? 1 : 0);
+        if (cfg->has_double_tap_wake)
+            fprintf(f, "double_tap_wake=%d\n",
+                    cfg->double_tap_wake ? 1 : 0);
         if (cfg->has_bar_height)
             fprintf(f, "bar_height=%d\n", cfg->bar_height);
         if (cfg->has_status_margin_left)
@@ -273,6 +286,15 @@ int config_update_lock_screen(int enabled)
     config_load(&c);
     c.has_lock_screen = 1;
     c.lock_screen = enabled ? 1 : 0;
+    return config_save(&c);
+}
+
+int config_update_double_tap_wake(int enabled)
+{
+    struct FbdeskConfig c;
+    config_load(&c);
+    c.has_double_tap_wake = 1;
+    c.double_tap_wake = enabled ? 1 : 0;
     return config_save(&c);
 }
 

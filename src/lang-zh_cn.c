@@ -19,6 +19,7 @@ static const struct LangPair translations[] = {
     { "system", "系统" },
     { "wifi", "无线网络" },
     { "lock screen", "锁屏" },
+    { "double tap wake", "双击亮屏" },
     { "language", "语言" },
     { "diagnostics", "诊断信息" },
     { "brightness", "亮度" },

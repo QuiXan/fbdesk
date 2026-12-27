@@ -21,6 +21,8 @@ struct FbdeskConfig {
     int off_timeout;         /* seconds, 0 = never */
     int has_lock_screen;
     int lock_screen;         /* 1 = lock screen enabled */
+    int has_double_tap_wake;
+    int double_tap_wake;     /* 1 = double-tap wakes the screen */
     int has_bar_height;
     int bar_height;          /* percent of UI height, 4..10 */
     int has_status_margin_left;
@@ -44,6 +46,7 @@ int config_save(const struct FbdeskConfig *cfg);
 int config_update_brightness(int raw);
 int config_update_timeout(int seconds);
 int config_update_lock_screen(int enabled);
+int config_update_double_tap_wake(int enabled);
 int config_update_bar_height(int percent);
 int config_update_status_margins(int left, int right);
 int config_update_theme_accent(unsigned int rgb);

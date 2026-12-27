@@ -188,11 +188,14 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   - `brightness`：原始背光值（不是百分比）；
   - `off_timeout`：熄屏时间秒数（0 表示永不）；
   - `lock_screen`：是否启用锁屏页（1 启用，0 关闭）；
+  - `double_tap_wake`：是否允许熄屏后双击亮屏（1 启用，0 关闭）；
   - `bar_height`：顶部栏高度百分比（4–10）；
   - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）；
   - `theme_accent`：强调色（`0xRRGGBB`，也可写 `#RRGGBB`）；
   - `wifi_backend`：WiFi 后端（0 = `wpa_cli`，1 = `iwctl`）；
   - `language`：界面语言（0 = English，1 = 简体中文）。
+  - 当前本地 Linux（local-8）实际使用 `/root/.config/fbdesk.conf`；Android
+    （nova 5i，adb/root 启动）实际使用 `/data/local/tmp/fbdesk.conf`。
   设置里改亮度、熄屏时间、栏高或状态栏边距、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
 - UI 缩放基准 `u` 使用四舍五入：校准后的可用区域往往只比整屏窄几个像素，
@@ -241,11 +244,14 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
     删除、SGR 16 色、256 色和 24 位色（映射到 16 色）等。
   - shell 退出后显示提示，按 Enter 重新启动。
 - 设置：
-  - 第一层是五个带边框的卡片：`wifi`、`display`、`language`（编译入中文语言包时
-    才出现）、`lock screen`（整行开关）和 `system`；`wifi`/`display`/`system`
+  - 第一层是六个带边框的卡片：`wifi`、`display`、`language`（编译入中文语言包时
+    才出现）、`lock screen`（整行开关）、`double tap wake`（独立开关）和
+    `system`；`wifi`/`display`/`system`
     进入第二层，左上角返回逐级返回。`language` 卡片显示当前语言
     （`English` / `中文`，默认 English），点击在英语和简体中文间切换，结果写入
     `language`（0 = English，1 = 简体中文）。
+  - `double tap wake` 是独立开关，写入 `double_tap_wake`；关闭后熄屏时触摸不会
+    唤醒屏幕，只能按电源键唤醒。它不影响电源键和电源菜单。
   - `wifi` 卡片右侧显示当前 SSID 和 WiFi 开关；点开关只切换开关，点卡片其余
     位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl` 两个后端，未配置时自动选择
     第一个可用后端，选择结果写入 `wifi_backend`。外部命令都有超时（状态
@@ -434,7 +440,7 @@ wake_lock、关闭 shell。时间来自 libc 的 `localtime`：在没有
 src/main.c       参数解析、主循环（poll 触摸 + pty + 状态刷新）
 src/fbdev.c      framebuffer 探测、mmap、像素格式、后台缓冲刷新、FBIOBLANK/MTK 电源 ioctl
 src/calib.c      整屏“十”字触摸校准界面
-src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / bar_height / status_margin_left / status_margin_right / theme_accent / wifi_backend / language）
+src/config.c     配置文件读写（touch_area / brightness / off_timeout / lock_screen / double_tap_wake / bar_height / status_margin_left / status_margin_right / theme_accent / wifi_backend / language）
 src/gfx.c        矩形/圆角、UTF-8 文字、8x16/16x16 位图绘制（支持 clip）
 src/font8x16.h   8x16 VGA 位图字体（来源见文件头）
 src/lang.c       语言状态、翻译回退和字形访问
