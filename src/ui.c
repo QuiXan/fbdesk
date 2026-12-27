@@ -667,6 +667,8 @@ static void wifi_refresh(struct Ui *ui, int scan)
     ui->wifi_connected = 0;
     ui->wifi_ssid[0] = 0;
     ui->wifi_scan_error = 0;
+    if (scan)
+        ui->wifi_scroll = 0;
     if (ui->wifi_backend < 0 ||
         !wifi_backend_available(ui->wifi_backend)) {
         ui->wifi_count = 0;
@@ -744,6 +746,21 @@ static void wifi_key_pressed(struct Ui *ui, int key)
     ui_mark_all(ui);
 }
 
+static void wifi_scroll_to(struct Ui *ui, int y)
+{
+    int usable = ui->wifi_scrollbar_rect.h - ui->wifi_scroll_thumb_rect.h;
+    int rel = y - ui->wifi_scrollbar_rect.y;
+
+    if (usable <= 0 || ui->wifi_scroll_max <= 0)
+        return;
+    if (rel < 0)
+        rel = 0;
+    if (rel > usable)
+        rel = usable;
+    ui->wifi_scroll = rel * ui->wifi_scroll_max / usable;
+    ui_mark_all(ui);
+}
+
 static void wifi_begin_password(struct Ui *ui, int idx)
 {
     if (idx < 0 || idx >= ui->wifi_count)
@@ -811,7 +828,9 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     int bw = (w - 2 * gap) / 3;
     int fs = max_int(1, u - 1);
     int scan_w = 36 * u, scan_h = 22 * u;
-    int list_y, row_h = 22 * u, row_gap = 4 * u, max_rows, i;
+    int list_y, row_h, row_gap = 4 * u, max_rows, i;
+    int ssid_fs = max_int(2, u + 1), meta_fs = max_int(2, u);
+    int sb_w = max_int(8, 8 * u), sb_gap = max_int(2, u);
     int backend = ui->wifi_backend;
     int available = backend >= 0 && wifi_backend_available(backend);
     char status[64];
@@ -902,31 +921,74 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     y += scan_h + 10 * u;
 
     list_y = y;
+    row_h = max_int(30 * u, 20 * ssid_fs);
     max_rows = (ui->h - 16 * u - list_y) / (row_h + row_gap);
     if (max_rows < 0)
         max_rows = 0;
     if (max_rows > WIFI_MAX_NETWORKS)
         max_rows = WIFI_MAX_NETWORKS;
+    ui->wifi_visible_rows = max_rows;
+    ui->wifi_scroll_max = ui->wifi_count > max_rows ?
+                          ui->wifi_count - max_rows : 0;
+    if (ui->wifi_scroll < 0)
+        ui->wifi_scroll = 0;
+    if (ui->wifi_scroll > ui->wifi_scroll_max)
+        ui->wifi_scroll = ui->wifi_scroll_max;
     memset(ui->wifi_net_rect, 0, sizeof(ui->wifi_net_rect));
-    for (i = 0; i < ui->wifi_count && i < max_rows; i++) {
-        const struct WifiNetwork *net = &ui->wifi_networks[i];
-        char ssid[32], meta[24];
+    memset(&ui->wifi_scrollbar_rect, 0, sizeof(ui->wifi_scrollbar_rect));
+    memset(&ui->wifi_scroll_thumb_rect, 0, sizeof(ui->wifi_scroll_thumb_rect));
+    {
+        int row_w = w - (ui->wifi_scroll_max > 0 ? sb_w + sb_gap : 0);
+        int start = ui->wifi_scroll;
+        int shown = ui->wifi_count - start;
+        if (shown > max_rows)
+            shown = max_rows;
+        for (i = 0; i < shown; i++) {
+            int idx = start + i;
+            const struct WifiNetwork *net = &ui->wifi_networks[idx];
+            char ssid[20], meta[24];
 
-        r.x = x0;
-        r.y = y + i * (row_h + row_gap);
-        r.w = w;
-        r.h = row_h;
-        ui->wifi_net_rect[i] = r;
-        ui_kit_card(ui, g, &r, net->connected ||
-                    (ui->active_ctl == CTL_WIFI_NET &&
-                     ui->active_key == i));
-        wifi_ssid_copy(ssid, sizeof(ssid), net->ssid);
-        gfx_text(g, r.x + 10 * u, r.y + (row_h - 16 * u) / 2, ssid, u,
-                 net->connected ? theme_col(g, &fb_theme.accent_hi) : fg);
-        snprintf(meta, sizeof(meta), "%d%% %s", net->signal,
-                 net->secured ? "wpa" : "open");
-        gfx_text(g, r.x + r.w - 10 * u - gfx_text_width(meta, fs),
-                 r.y + (row_h - 16 * fs) / 2, meta, fs, dim);
+            r.x = x0;
+            r.y = list_y + i * (row_h + row_gap);
+            r.w = row_w;
+            r.h = row_h;
+            ui->wifi_net_rect[idx] = r;
+            ui_kit_card(ui, g, &r, net->connected ||
+                        (ui->active_ctl == CTL_WIFI_NET &&
+                         ui->active_key == idx));
+            wifi_ssid_copy(ssid, sizeof(ssid), net->ssid);
+            gfx_text(g, r.x + 10 * u,
+                     r.y + (row_h - 16 * ssid_fs) / 2, ssid, ssid_fs,
+                     net->connected ? theme_col(g, &fb_theme.accent_hi) : fg);
+            snprintf(meta, sizeof(meta), "%d%% %s", net->signal,
+                     net->secured ? "wpa" : "open");
+            gfx_text(g, r.x + r.w - 10 * u - gfx_text_width(meta, meta_fs),
+                     r.y + (row_h - 16 * meta_fs) / 2, meta, meta_fs, dim);
+        }
+        if (ui->wifi_scroll_max > 0 && max_rows > 0) {
+            int track_h = max_rows * row_h + (max_rows - 1) * row_gap;
+            int thumb_h = track_h * max_rows / ui->wifi_count;
+            int thumb_y;
+            if (thumb_h < 8 * u)
+                thumb_h = 8 * u;
+            if (thumb_h > track_h)
+                thumb_h = track_h;
+            thumb_y = list_y +
+                      (track_h - thumb_h) * ui->wifi_scroll /
+                      ui->wifi_scroll_max;
+            ui->wifi_scrollbar_rect.x = x0 + w - sb_w;
+            ui->wifi_scrollbar_rect.y = list_y;
+            ui->wifi_scrollbar_rect.w = sb_w;
+            ui->wifi_scrollbar_rect.h = track_h;
+            ui->wifi_scroll_thumb_rect.x = x0 + w - sb_w;
+            ui->wifi_scroll_thumb_rect.y = thumb_y;
+            ui->wifi_scroll_thumb_rect.w = sb_w;
+            ui->wifi_scroll_thumb_rect.h = thumb_h;
+            gfx_round_rect(g, x0 + w - sb_w, list_y, sb_w, track_h,
+                           max_int(4, 2 * u), theme_col(g, &fb_theme.track));
+            gfx_round_rect(g, x0 + w - sb_w, thumb_y, sb_w, thumb_h,
+                           max_int(4, 2 * u), theme_col(g, &fb_theme.accent));
+        }
     }
 }
 
@@ -1778,6 +1840,7 @@ void ui_touch_down(struct Ui *ui, int x, int y)
     ui->term_scroll_drag = 0;
     ui->term_sb_drag = 0;
     ui->term_sb_grab = 0;
+    ui->wifi_scroll_drag = 0;
 
     /* Screen is blanked: two taps within WAKE_DOUBLE_TAP_MS are needed.
      * The first tap only arms the wake; the second wakes to the lock
@@ -1907,6 +1970,19 @@ void ui_touch_down(struct Ui *ui, int x, int y)
         }
         if (rect_contains(&ui->wifi_scan_rect, x, y)) {
             ui->active_ctl = CTL_WIFI_SCAN;
+            ui_mark_all(ui);
+            return;
+        }
+        if (ui->wifi_scroll_max > 0 &&
+            rect_contains(&ui->wifi_scrollbar_rect, x, y)) {
+            ui->active_ctl = CTL_WIFI_SCROLLBAR;
+            ui->wifi_scroll_drag = 1;
+            if (rect_contains(&ui->wifi_scroll_thumb_rect, x, y))
+                ui->wifi_scroll_grab = y - ui->wifi_scroll_thumb_rect.y;
+            else {
+                ui->wifi_scroll_grab = ui->wifi_scroll_thumb_rect.h / 2;
+                wifi_scroll_to(ui, y - ui->wifi_scroll_grab);
+            }
             ui_mark_all(ui);
             return;
         }
@@ -2151,6 +2227,10 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         ui_mark_all(ui);
         return;
     }
+    case CTL_WIFI_SCROLLBAR:
+        if (ui->wifi_scroll_drag)
+            wifi_scroll_to(ui, y - ui->wifi_scroll_grab);
+        return;
     case CTL_SET_DISPLAY:
         if (!rect_contains(&ui->set_root_display, x, y)) {
             ui->active_ctl = CTL_NONE;
@@ -2340,6 +2420,10 @@ void ui_touch_up(struct Ui *ui, int x, int y)
                 wifi_connect_selected(ui);
             ui_mark_all(ui);
         }
+        break;
+    case CTL_WIFI_SCROLLBAR:
+        ui->wifi_scroll_drag = 0;
+        ui_mark_all(ui);
         break;
     case CTL_SET_DISPLAY:
         if (ui->screen == SCR_SETTINGS) {

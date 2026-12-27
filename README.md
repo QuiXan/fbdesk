@@ -57,6 +57,7 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ![tab close confirmation](docs/screenshots/tab-close-confirm.png)
 ![setting](docs/screenshots/settings.png)
 ![wifi](docs/screenshots/wifi.png)
+![wifi scroll](docs/screenshots/wifi-scroll.png)
 ![wifi password](docs/screenshots/wifi-password.png)
 ![display settings](docs/screenshots/settings-display.png)
 ![system settings](docs/screenshots/settings-system.png)
@@ -224,9 +225,10 @@ Linux framebuffer 的输出。）
     位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl`、`nmcli` 三个后端，未配置时
     自动选择第一个可用后端，选择结果写入 `wifi_backend`。
   - `wifi` 页有 `wpa_cli`/`iwctl`/`nmcli` 三个后端按钮和 `scan` 按钮，下面列出
-    扫描到的网络（SSID、信号、open/wpa，当前连接带强调色边框）。点网络连接：
-    开放网络直接连，加密网络弹出密码输入，复用独立屏幕键盘；按 `enter` 连接，
-    `back` 取消。无可用后端或扫描失败时页面显示原因。
+    扫描到的网络（较大字号 SSID、信号、open/wpa，当前连接带强调色边框）。
+    条目超过可视行数时右侧显示可拖动的滚动滑块。点网络连接：开放网络直接连，
+    加密网络弹出密码输入，复用独立屏幕键盘；按 `enter` 连接，`back` 取消。
+    无可用后端或扫描失败时页面显示原因。
   - `display` 页把亮度、`screen off`、`bar height`、`status margin` 和
     `accent` 分成五张独立的带边框卡片。`accent` 可在 blue、green、violet、
     amber 间切换，结果写入 `theme_accent`；配置文件也可用 `0xRRGGBB`

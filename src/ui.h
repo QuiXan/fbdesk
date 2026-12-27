@@ -69,7 +69,8 @@ enum UiControl {
     CTL_WIFI_SWITCH,
     CTL_WIFI_BACKEND,
     CTL_WIFI_NET,
-    CTL_WIFI_SCAN
+    CTL_WIFI_SCAN,
+    CTL_WIFI_SCROLLBAR
 };
 
 struct KeyDef {
@@ -118,6 +119,11 @@ struct Ui {
     int wifi_selected_net;
     char wifi_password[64];
     int wifi_password_len;
+    int wifi_scroll;
+    int wifi_visible_rows;
+    int wifi_scroll_max;
+    int wifi_scroll_drag;
+    int wifi_scroll_grab;
     int kb_visible;
     int kb_page;             /* 0 = letters, 1 = symbols */
     int shift, ctrl, alt;
@@ -177,6 +183,7 @@ struct Ui {
     struct Rect wifi_backend_rect[WIFI_BACKEND_COUNT];
     struct Rect wifi_net_rect[WIFI_MAX_NETWORKS];
     struct Rect wifi_scan_rect;
+    struct Rect wifi_scrollbar_rect, wifi_scroll_thumb_rect;
     struct Rect set_card[5];  /* display: brightness, timeout, bar, margin, accent */
     int slider_x0, slider_x1;
     int timeout_x0, timeout_x1, timeout_y, timeout_h;
