@@ -72,6 +72,7 @@ struct PowerKey {
     int fd;
     int grabbed;
     int pressed;
+    int long_fired;
     long long press_ms;
     char path[64];
     char name[80];
@@ -80,6 +81,8 @@ struct PowerKey {
 int power_key_open(struct PowerKey *pk, const char *forced, int grab,
                    char *err, size_t errlen);
 int power_key_read(struct PowerKey *pk);
+int power_key_check_long(struct PowerKey *pk);
+int power_key_remaining_ms(const struct PowerKey *pk);
 void power_key_close(struct PowerKey *pk);
 /* Diagnostic dump of every /dev/input/event* node (used by --scan-input). */
 void touch_scan_report(void *out);

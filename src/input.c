@@ -606,17 +606,23 @@ int power_key_read(struct PowerKey *pk)
         for (i = 0; i < (int)bytes; i++) {
             if (evs[i].type == EV_KEY && evs[i].code == KEY_POWER) {
                 if (evs[i].value == 1) {
-                    if (!pk->pressed)
+                    if (!pk->pressed) {
                         pk->press_ms = power_mono_ms();
+                        pk->long_fired = 0;
+                    }
                     pk->pressed = 1;
                 } else if (evs[i].value == 0 && pk->pressed) {
                     long long held = power_mono_ms() - pk->press_ms;
                     pk->pressed = 0;
-                    /* Act on release: short toggles screen, 3s opens menu. */
-                    if (held >= 3000)
+                    /* Short press acts on release.  If the 3-second timer is
+                     * late, still classify a held release as long. */
+                    if (held >= 3000 && !pk->long_fired) {
+                        pk->long_fired = 1;
                         result = POWER_KEY_LONG;
-                    else if (result != POWER_KEY_LONG)
+                    } else if (held < 3000 && !pk->long_fired) {
                         result = POWER_KEY_SHORT;
+                    }
+                    pk->long_fired = 0;
                 }
             }
         }
@@ -624,6 +630,28 @@ int power_key_read(struct PowerKey *pk)
             break;
     }
     return result;
+}
+
+int power_key_check_long(struct PowerKey *pk)
+{
+    if (pk->fd < 0 || !pk->pressed || pk->long_fired)
+        return 0;
+    if (power_mono_ms() - pk->press_ms < 3000)
+        return 0;
+    pk->long_fired = 1;
+    return 1;
+}
+
+int power_key_remaining_ms(const struct PowerKey *pk)
+{
+    long long elapsed;
+
+    if (pk->fd < 0 || !pk->pressed || pk->long_fired)
+        return -1;
+    elapsed = power_mono_ms() - pk->press_ms;
+    if (elapsed >= 3000)
+        return 0;
+    return (int)(3000 - elapsed);
 }
 
 void power_key_close(struct PowerKey *pk)

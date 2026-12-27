@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.33"
+#define FBDESK_VERSION "0.34"
 
 static volatile sig_atomic_t g_stop;
 
@@ -507,10 +507,17 @@ desktop_loop:
             pfd[nfds].revents = 0;
             nfds++;
         }
-        pr = poll(pfd, nfds,
-                  ui.screen_off ? 1000 :
-                  (ui.dirty_valid ? 5 :
-                   (ui_cursor_blink_active(&ui) ? 50 : 200)));
+        {
+            int timeout = ui.screen_off ? 1000 :
+                          (ui.dirty_valid ? 5 :
+                           (ui_cursor_blink_active(&ui) ? 50 : 200));
+            int pk_rem = power_key_remaining_ms(&pk);
+            if (pk_rem >= 0 && pk_rem < timeout)
+                timeout = pk_rem;
+            if (timeout < 1)
+                timeout = 1;
+            pr = poll(pfd, nfds, timeout);
+        }
         if (pr < 0) {
             if (errno == EINTR)
                 continue;
@@ -554,16 +561,23 @@ desktop_loop:
             if (ui.calib_requested || ui.power_action)
                 break;
         }
-        if (power_idx >= 0 && (pfd[power_idx].revents & POLLIN)) {
-            int pev = power_key_read(&pk);
-            if (pev == POWER_KEY_LONG) {
-                if (debug_touch)
-                    fprintf(stderr, "power key long\n");
-                ui_power_menu_open(&ui);
-            } else if (pev == POWER_KEY_SHORT) {
+        {
+            int pev = POWER_KEY_NONE;
+            if (power_idx >= 0 && (pfd[power_idx].revents & POLLIN))
+                pev = power_key_read(&pk);
+            if (pev == POWER_KEY_SHORT) {
                 if (debug_touch)
                     fprintf(stderr, "power key\n");
                 ui_power_key(&ui);
+            } else if (pev == POWER_KEY_LONG) {
+                if (debug_touch)
+                    fprintf(stderr, "power key long\n");
+                ui_power_menu_open(&ui);
+            } else if (power_key_check_long(&pk)) {
+                /* Menu appears at 3s while still held, not on release. */
+                if (debug_touch)
+                    fprintf(stderr, "power key long\n");
+                ui_power_menu_open(&ui);
             }
         }
         for (ti = 0; ti < tab_poll; ti++) {
