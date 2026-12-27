@@ -769,6 +769,103 @@ static void wifi_key_pressed(struct Ui *ui, int key)
     ui_mark_all(ui);
 }
 
+static void wifi_hidden_clear(struct Ui *ui)
+{
+    ui->wifi_hidden_mode = 0;
+    ui->kb_visible = 0;
+    ui->active_ctl = CTL_NONE;
+    ui->active_key = -1;
+    ui_mark_all(ui);
+}
+
+static void wifi_hidden_sink(void *ctx, const char *bytes, size_t len)
+{
+    struct Ui *ui = ctx;
+    unsigned char c;
+
+    if (len != 1)
+        return;
+    c = (unsigned char)bytes[0];
+    if (c == 0x7f || c == 8) {
+        if (ui->wifi_hidden_focus == 0) {
+            if (ui->wifi_hidden_ssid_len > 0)
+                ui->wifi_hidden_ssid[--ui->wifi_hidden_ssid_len] = 0;
+        } else if (ui->wifi_hidden_password_len > 0) {
+            ui->wifi_hidden_password[--ui->wifi_hidden_password_len] = 0;
+        }
+        return;
+    }
+    if (c < 32 || c >= 127)
+        return;
+    if (ui->wifi_hidden_focus == 0 &&
+        ui->wifi_hidden_ssid_len < (int)sizeof(ui->wifi_hidden_ssid) - 1) {
+        ui->wifi_hidden_ssid[ui->wifi_hidden_ssid_len++] = (char)c;
+        ui->wifi_hidden_ssid[ui->wifi_hidden_ssid_len] = 0;
+    } else if (ui->wifi_hidden_focus == 1 &&
+               ui->wifi_hidden_password_len <
+                   (int)sizeof(ui->wifi_hidden_password) - 1) {
+        ui->wifi_hidden_password[ui->wifi_hidden_password_len++] = (char)c;
+        ui->wifi_hidden_password[ui->wifi_hidden_password_len] = 0;
+    }
+}
+
+static void wifi_hidden_connect(struct Ui *ui)
+{
+    const char *password;
+
+    if (!ui->wifi_hidden_mode)
+        return;
+    if (!ui->wifi_hidden_ssid_len) {
+        ui->wifi_hidden_focus = 0;
+        ui_mark_all(ui);
+        return;
+    }
+    if (ui->wifi_hidden_secure && !ui->wifi_hidden_password_len) {
+        ui->wifi_hidden_focus = 1;
+        ui_mark_all(ui);
+        return;
+    }
+    password = ui->wifi_hidden_secure ? ui->wifi_hidden_password : NULL;
+    wifi_connect_hidden(ui->wifi_backend, ui->wifi_hidden_ssid, password);
+    wifi_hidden_clear(ui);
+    wifi_refresh(ui, 1);
+    ui_mark_all(ui);
+}
+
+static void wifi_hidden_key_pressed(struct Ui *ui, int key)
+{
+    int result;
+
+    if (!ui->wifi_hidden_mode || key < 0)
+        return;
+    result = keyboard_press(ui, key, wifi_hidden_sink, ui);
+    if (result == KB_RESULT_ENTER) {
+        if (ui->wifi_hidden_secure && ui->wifi_hidden_focus == 0)
+            ui->wifi_hidden_focus = 1;
+        else
+            wifi_hidden_connect(ui);
+    }
+    ui_mark_all(ui);
+}
+
+static void wifi_begin_hidden(struct Ui *ui)
+{
+    ui->wifi_pass_mode = 0;
+    ui->wifi_hidden_mode = 1;
+    ui->wifi_hidden_secure = 1;
+    ui->wifi_hidden_focus = 0;
+    ui->wifi_hidden_ssid_len = 0;
+    ui->wifi_hidden_ssid[0] = 0;
+    ui->wifi_hidden_password_len = 0;
+    ui->wifi_hidden_password[0] = 0;
+    ui->kb_visible = 1;
+    ui->kb_page = 0;
+    ui->shift = ui->ctrl = ui->alt = 0;
+    ui->active_ctl = CTL_NONE;
+    ui->active_key = -1;
+    ui_mark_all(ui);
+}
+
 static void wifi_scroll_to(struct Ui *ui, int y)
 {
     int usable = ui->wifi_scrollbar_rect.h - ui->wifi_scroll_thumb_rect.h;
@@ -789,6 +886,7 @@ static void wifi_begin_password(struct Ui *ui, int idx)
     if (idx < 0 || idx >= ui->wifi_count)
         return;
     ui->wifi_selected_net = idx;
+    ui->wifi_hidden_mode = 0;
     ui->wifi_pass_mode = 1;
     ui->wifi_password_len = 0;
     ui->wifi_password[0] = 0;
@@ -866,7 +964,6 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     int u = ui->u, x0 = 16 * u, gap = 8 * u, th = 24 * u;
     int y = ui->status_h + ui->header_h + 24 * u;
     int w = ui->w - 2 * x0;
-    int bw = (w - 2 * gap) / 3;
     int fs = max_int(1, u - 1);
     int scan_w = 36 * u, scan_h = 22 * u;
     int list_y, row_h, row_gap = 4 * u, max_rows, i;
@@ -878,6 +975,96 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     uint32_t fg = theme_col(g, &fb_theme.fg);
     uint32_t dim = theme_col(g, &fb_theme.dim);
     struct Rect r;
+
+    if (ui->wifi_hidden_mode) {
+        char shown[80], src[80], stars[40];
+        int i, shown_n, label_w;
+        int sec_w = 34 * u, sec_gap = 4 * u, sec_h = 22 * u;
+        int sec_x, sec_y;
+        int focus = ui->wifi_hidden_focus;
+
+        r.x = x0;
+        r.y = y;
+        r.w = w;
+        r.h = 40 * u;
+        ui_kit_card(ui, g, &r, focus == 0);
+        ui->wifi_hidden_ssid_rect = r;
+        gfx_text(g, r.x + 10 * u, r.y + (r.h - 16 * fs) / 2,
+                 T("SSID"), fs, dim);
+        label_w = gfx_text_width(T("SSID"), fs);
+        snprintf(src, sizeof(src), "%s%s", ui->wifi_hidden_ssid,
+                 focus == 0 ? "_" : "");
+        wifi_ssid_copy(shown, sizeof(shown), src, u,
+                       r.w - 20 * u - label_w - 8 * u);
+        gfx_text(g, r.x + r.w - 10 * u - gfx_text_width(shown, u),
+                 r.y + (r.h - 16 * u) / 2, shown, u, fg);
+        y += r.h + gap;
+
+        r.x = x0;
+        r.y = y;
+        r.w = w;
+        r.h = 40 * u;
+        ui_kit_card(ui, g, &r, ui->active_ctl == CTL_WIFI_HIDDEN_SEC);
+        gfx_text(g, r.x + 10 * u, r.y + (r.h - 16 * fs) / 2,
+                 T("security"), fs, dim);
+        sec_x = x0 + w - 10 * u - (2 * sec_w + sec_gap);
+        sec_y = y + (40 * u - sec_h) / 2;
+        for (i = 0; i < 2; i++) {
+            int lit = ui->wifi_hidden_secure == i ||
+                      (ui->active_ctl == CTL_WIFI_HIDDEN_SEC &&
+                       ui->active_key == i);
+            ui->wifi_hidden_sec_rect[i].x = sec_x + i * (sec_w + sec_gap);
+            ui->wifi_hidden_sec_rect[i].y = sec_y;
+            ui->wifi_hidden_sec_rect[i].w = sec_w;
+            ui->wifi_hidden_sec_rect[i].h = sec_h;
+            ui_kit_button(ui, g, &ui->wifi_hidden_sec_rect[i],
+                          T(i ? "wpa" : "open"), lit);
+        }
+        y += r.h + gap;
+
+        if (ui->wifi_hidden_secure) {
+            r.x = x0;
+            r.y = y;
+            r.w = w;
+            r.h = 40 * u;
+            ui_kit_card(ui, g, &r, focus == 1);
+            ui->wifi_hidden_pass_rect = r;
+            gfx_text(g, r.x + 10 * u, r.y + (r.h - 16 * fs) / 2,
+                     T("password"), fs, dim);
+            shown_n = ui->wifi_hidden_password_len;
+            if (shown_n > 24)
+                shown_n = 24;
+            for (i = 0; i < shown_n; i++)
+                stars[i] = '*';
+            if (focus == 1)
+                stars[shown_n++] = '_';
+            stars[shown_n] = 0;
+            label_w = gfx_text_width(T("password"), fs);
+            wifi_ssid_copy(shown, sizeof(shown), stars, u,
+                           r.w - 20 * u - label_w - 8 * u);
+            gfx_text(g, r.x + r.w - 10 * u - gfx_text_width(shown, u),
+                     r.y + (r.h - 16 * u) / 2, shown, u, fg);
+            y += r.h + gap;
+        } else {
+            memset(&ui->wifi_hidden_pass_rect, 0,
+                   sizeof(ui->wifi_hidden_pass_rect));
+        }
+
+        {
+            int cw = gfx_text_width(T("connect"), u) + 20 * u;
+            ui->wifi_hidden_connect_rect.x = x0 + w - cw;
+            ui->wifi_hidden_connect_rect.y = y;
+            ui->wifi_hidden_connect_rect.w = cw;
+            ui->wifi_hidden_connect_rect.h = 24 * u;
+            ui_kit_button(ui, g, &ui->wifi_hidden_connect_rect, T("connect"),
+                          ui->active_ctl == CTL_WIFI_HIDDEN_CONNECT);
+            gfx_text(g, x0, y + (24 * u - 16 * fs) / 2,
+                     T("Enter = connect    back = cancel"), fs, dim);
+            y += 24 * u + gap;
+        }
+        keyboard_render(ui, g);
+        return;
+    }
 
     if (ui->wifi_pass_mode) {
         char ssid[64], masked[40];
@@ -928,16 +1115,34 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
         return;
     }
 
-    for (i = 0; i < WIFI_BACKEND_COUNT; i++) {
-        int lit = backend == i ||
-                  (ui->active_ctl == CTL_WIFI_BACKEND &&
-                   ui->active_key == i);
-        ui->wifi_backend_rect[i].x = x0 + i * (bw + gap);
-        ui->wifi_backend_rect[i].y = y;
-        ui->wifi_backend_rect[i].w = bw;
-        ui->wifi_backend_rect[i].h = th;
-        ui_kit_button(ui, g, &ui->wifi_backend_rect[i],
-                      wifi_backend_name(i), lit);
+    {
+        int sw = 42 * u, sh = 20 * u, sw_gap = 8 * u;
+        int sw_x = x0 + w - sw;
+        int label_w = gfx_text_width("WiFi", u);
+        int label_x = sw_x - sw_gap - label_w;
+        int backend_end = label_x - gap;
+        int bw = (backend_end - x0 - gap) / 2;
+
+        if (bw < 1)
+            bw = 1;
+        for (i = 0; i < WIFI_BACKEND_COUNT; i++) {
+            int lit = backend == i ||
+                      (ui->active_ctl == CTL_WIFI_BACKEND &&
+                       ui->active_key == i);
+            ui->wifi_backend_rect[i].x = x0 + i * (bw + gap);
+            ui->wifi_backend_rect[i].y = y;
+            ui->wifi_backend_rect[i].w = bw;
+            ui->wifi_backend_rect[i].h = th;
+            ui_kit_button(ui, g, &ui->wifi_backend_rect[i],
+                          wifi_backend_name(i), lit);
+        }
+        gfx_text(g, label_x, y + (th - 16 * u) / 2, "WiFi", u, fg);
+        ui->wifi_page_switch_rect.x = sw_x;
+        ui->wifi_page_switch_rect.y = y + (th - sh) / 2;
+        ui->wifi_page_switch_rect.w = sw;
+        ui->wifi_page_switch_rect.h = sh;
+        ui_kit_switch(ui, g, sw_x, ui->wifi_page_switch_rect.y,
+                      sw, sh, ui->wifi_enabled);
     }
     y += th + gap;
 
@@ -960,6 +1165,15 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     ui->wifi_scan_rect.h = scan_h;
     ui_kit_button(ui, g, &ui->wifi_scan_rect, T("scan"),
                   ui->active_ctl == CTL_WIFI_SCAN);
+    {
+        int hidden_w = 50 * u, hidden_gap = 4 * u;
+        ui->wifi_hidden_rect.x = ui->wifi_scan_rect.x - hidden_gap - hidden_w;
+        ui->wifi_hidden_rect.y = y;
+        ui->wifi_hidden_rect.w = hidden_w;
+        ui->wifi_hidden_rect.h = scan_h;
+        ui_kit_button(ui, g, &ui->wifi_hidden_rect, T("hidden"),
+                      ui->active_ctl == CTL_WIFI_HIDDEN);
+    }
     y += scan_h + 10 * u;
 
     list_y = y;
@@ -1504,7 +1718,8 @@ static void render_settings_system(struct Ui *ui, struct Gfx *g)
 
 static void render_settings(struct Ui *ui, struct Gfx *g)
 {
-    const char *title = ui->settings_page == 1 ? T("display") :
+    const char *title = ui->wifi_hidden_mode ? T("hidden network") :
+                        ui->settings_page == 1 ? T("display") :
                         ui->settings_page == 2 ? T("system") :
                         ui->settings_page == 3 ? T("wifi") : T("setting");
 
@@ -2029,6 +2244,47 @@ void ui_touch_down(struct Ui *ui, int x, int y)
             }
             return;
         }
+        if (ui->wifi_hidden_mode) {
+            int key;
+            if (rect_contains(&ui->wifi_hidden_ssid_rect, x, y)) {
+                ui->wifi_hidden_focus = 0;
+                ui->active_ctl = CTL_NONE;
+                ui_mark_all(ui);
+                return;
+            }
+            if (ui->wifi_hidden_secure &&
+                rect_contains(&ui->wifi_hidden_pass_rect, x, y)) {
+                ui->wifi_hidden_focus = 1;
+                ui->active_ctl = CTL_NONE;
+                ui_mark_all(ui);
+                return;
+            }
+            for (i = 0; i < 2; i++) {
+                if (rect_contains(&ui->wifi_hidden_sec_rect[i], x, y)) {
+                    ui->active_ctl = CTL_WIFI_HIDDEN_SEC;
+                    ui->active_key = i;
+                    ui_mark_all(ui);
+                    return;
+                }
+            }
+            if (rect_contains(&ui->wifi_hidden_connect_rect, x, y)) {
+                ui->active_ctl = CTL_WIFI_HIDDEN_CONNECT;
+                ui_mark_all(ui);
+                return;
+            }
+            key = keyboard_key_at(ui, x, y);
+            if (key >= 0) {
+                ui->active_ctl = CTL_KEY;
+                ui->active_key = key;
+                ui_mark_all(ui);
+            }
+            return;
+        }
+        if (rect_contains(&ui->wifi_page_switch_rect, x, y)) {
+            ui->active_ctl = CTL_WIFI_SWITCH;
+            ui_mark_all(ui);
+            return;
+        }
         for (i = 0; i < WIFI_BACKEND_COUNT; i++) {
             if (rect_contains(&ui->wifi_backend_rect[i], x, y)) {
                 ui->active_ctl = CTL_WIFI_BACKEND;
@@ -2036,6 +2292,11 @@ void ui_touch_down(struct Ui *ui, int x, int y)
                 ui_mark_all(ui);
                 return;
             }
+        }
+        if (rect_contains(&ui->wifi_hidden_rect, x, y)) {
+            ui->active_ctl = CTL_WIFI_HIDDEN;
+            ui_mark_all(ui);
+            return;
         }
         if (rect_contains(&ui->wifi_scan_rect, x, y)) {
             ui->active_ctl = CTL_WIFI_SCAN;
@@ -2235,7 +2496,48 @@ void ui_touch_move(struct Ui *ui, int x, int y)
         ui->active_ctl = CTL_NONE;
         return;
     case CTL_WIFI_SWITCH:
-        if (!rect_contains(&ui->wifi_switch_rect, x, y)) {
+        if (ui->settings_page == 0) {
+            if (!rect_contains(&ui->wifi_switch_rect, x, y)) {
+                ui->active_ctl = CTL_NONE;
+                ui_mark_all(ui);
+            }
+        } else if (ui->settings_page == 3) {
+            if (!rect_contains(&ui->wifi_page_switch_rect, x, y)) {
+                ui->active_ctl = CTL_NONE;
+                ui_mark_all(ui);
+            }
+        } else {
+            ui->active_ctl = CTL_NONE;
+            ui_mark_all(ui);
+        }
+        return;
+    case CTL_WIFI_HIDDEN:
+        if (!rect_contains(&ui->wifi_hidden_rect, x, y)) {
+            ui->active_ctl = CTL_NONE;
+            ui_mark_all(ui);
+        }
+        return;
+    case CTL_WIFI_HIDDEN_SEC: {
+        int i, found = -1;
+        for (i = 0; i < 2; i++) {
+            if (rect_contains(&ui->wifi_hidden_sec_rect[i], x, y)) {
+                found = i;
+                break;
+            }
+        }
+        if (found < 0) {
+            ui->active_ctl = CTL_NONE;
+            ui->active_key = -1;
+        } else if (found != ui->active_key) {
+            ui->active_key = found;
+        } else {
+            return;
+        }
+        ui_mark_all(ui);
+        return;
+    }
+    case CTL_WIFI_HIDDEN_CONNECT:
+        if (!rect_contains(&ui->wifi_hidden_connect_rect, x, y)) {
             ui->active_ctl = CTL_NONE;
             ui_mark_all(ui);
         }
@@ -2428,6 +2730,10 @@ void ui_touch_up(struct Ui *ui, int x, int y)
         }
         break;
     case CTL_BACK:
+        if (ui->wifi_hidden_mode) {
+            wifi_hidden_clear(ui);
+            break;
+        }
         if (ui->wifi_pass_mode) {
             ui->wifi_pass_mode = 0;
             ui->kb_visible = 0;
@@ -2457,11 +2763,15 @@ void ui_touch_up(struct Ui *ui, int x, int y)
         }
         break;
     case CTL_WIFI_SWITCH:
-        if (ui->screen == SCR_SETTINGS && ui->settings_page == 0 &&
+        if (ui->screen == SCR_SETTINGS &&
+            ((ui->settings_page == 0 &&
+              rect_contains(&ui->wifi_switch_rect, x, y)) ||
+             (ui->settings_page == 3 &&
+              rect_contains(&ui->wifi_page_switch_rect, x, y))) &&
             ui->wifi_backend >= 0 &&
             wifi_backend_available(ui->wifi_backend)) {
             wifi_set_enabled(ui->wifi_backend, !ui->wifi_enabled);
-            wifi_refresh(ui, 0);
+            wifi_refresh(ui, ui->settings_page == 3);
             ui_mark_all(ui);
         }
         break;
@@ -2481,9 +2791,30 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             ui_mark_all(ui);
         }
         break;
+    case CTL_WIFI_HIDDEN:
+        if (ui->screen == SCR_SETTINGS && ui->settings_page == 3)
+            wifi_begin_hidden(ui);
+        break;
+    case CTL_WIFI_HIDDEN_SEC:
+        if (ui->screen == SCR_SETTINGS && ui->wifi_hidden_mode &&
+            key >= 0 && key < 2) {
+            ui->wifi_hidden_secure = key;
+            if (!ui->wifi_hidden_secure && ui->wifi_hidden_focus == 1)
+                ui->wifi_hidden_focus = 0;
+            ui_mark_all(ui);
+        }
+        break;
+    case CTL_WIFI_HIDDEN_CONNECT:
+        if (ui->screen == SCR_SETTINGS && ui->wifi_hidden_mode)
+            wifi_hidden_connect(ui);
+        break;
     case CTL_KEY:
-        if (key >= 0 && ui->wifi_pass_mode)
-            wifi_key_pressed(ui, key);
+        if (key >= 0) {
+            if (ui->wifi_hidden_mode)
+                wifi_hidden_key_pressed(ui, key);
+            else if (ui->wifi_pass_mode)
+                wifi_key_pressed(ui, key);
+        }
         ui->active_ctl = CTL_NONE;
         ui->active_key = -1;
         ui_mark_all(ui);

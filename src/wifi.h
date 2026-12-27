@@ -7,7 +7,6 @@
 enum WifiBackend {
     WIFI_BACKEND_WPA_CLI = 0,
     WIFI_BACKEND_IWCTL,
-    WIFI_BACKEND_NMCLI,
     WIFI_BACKEND_COUNT,
     WIFI_BACKEND_NONE = -1
 };
@@ -41,5 +40,9 @@ int wifi_scan(int backend, struct WifiNetwork *list, int max);
 
 /* Connect to a network.  password may be NULL for an open network. */
 int wifi_connect(int backend, const char *ssid, const char *password);
+
+/* Connect to a hidden network.  wpa_cli sets scan_ssid; iwctl uses
+ * connect-hidden.  password may be NULL for an open network. */
+int wifi_connect_hidden(int backend, const char *ssid, const char *password);
 
 #endif

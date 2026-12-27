@@ -71,7 +71,10 @@ enum UiControl {
     CTL_WIFI_BACKEND,
     CTL_WIFI_NET,
     CTL_WIFI_SCAN,
-    CTL_WIFI_SCROLLBAR
+    CTL_WIFI_SCROLLBAR,
+    CTL_WIFI_HIDDEN,
+    CTL_WIFI_HIDDEN_SEC,
+    CTL_WIFI_HIDDEN_CONNECT
 };
 
 struct KeyDef {
@@ -120,6 +123,13 @@ struct Ui {
     int wifi_selected_net;
     char wifi_password[64];
     int wifi_password_len;
+    int wifi_hidden_mode;
+    int wifi_hidden_secure;
+    int wifi_hidden_focus;
+    char wifi_hidden_ssid[64];
+    int wifi_hidden_ssid_len;
+    char wifi_hidden_password[64];
+    int wifi_hidden_password_len;
     int wifi_scroll;
     int wifi_visible_rows;
     int wifi_scroll_max;
@@ -181,8 +191,12 @@ struct Ui {
     struct Rect lock_switch_rect;
     struct Rect set_root_wifi, set_root_display, set_root_lock, set_root_system;
     struct Rect set_root_language;
-    struct Rect wifi_switch_rect;
+    struct Rect wifi_switch_rect, wifi_page_switch_rect;
     struct Rect wifi_backend_rect[WIFI_BACKEND_COUNT];
+    struct Rect wifi_hidden_rect;
+    struct Rect wifi_hidden_ssid_rect, wifi_hidden_pass_rect;
+    struct Rect wifi_hidden_sec_rect[2];
+    struct Rect wifi_hidden_connect_rect;
     struct Rect wifi_net_rect[WIFI_MAX_NETWORKS];
     struct Rect wifi_scan_rect;
     struct Rect wifi_scrollbar_rect, wifi_scroll_thumb_rect;

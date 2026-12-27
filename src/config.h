@@ -30,7 +30,7 @@ struct FbdeskConfig {
     int has_theme_accent;
     unsigned int theme_accent; /* 0xRRGGBB; presets or a custom colour */
     int has_wifi_backend;
-    int wifi_backend;        /* 0=wpa_cli, 1=iwctl, 2=nmcli */
+    int wifi_backend;        /* 0=wpa_cli, 1=iwctl */
     int has_language;
     int language;            /* 0=English, 1=Simplified Chinese */
 };

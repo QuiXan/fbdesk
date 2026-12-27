@@ -109,6 +109,7 @@ static void config_test(void)
     check(config_update_status_margins(12, 5) == 0, "save status margins");
     check(config_update_theme_accent(0x123456) == 0, "save theme accent");
     check(config_update_wifi_backend(1) == 0, "save wifi backend");
+    check(config_update_wifi_backend(2) == -1, "reject unsupported wifi backend");
     check(config_update_language(1) == 0, "save language");
     {
         struct FbdeskConfig c;

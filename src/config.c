@@ -163,7 +163,7 @@ static int load_file(const char *path, struct FbdeskConfig *cfg)
             p += 12;
             while (*p == ' ' || *p == '\t') p++;
             if (*p == '=') p++;
-            if (sscanf(p, "%d", &v) == 1 && v >= 0 && v <= 2) {
+            if (sscanf(p, "%d", &v) == 1 && v >= 0 && v <= 1) {
                 cfg->wifi_backend = v;
                 cfg->has_wifi_backend = 1;
                 found = 1;
@@ -314,7 +314,7 @@ int config_update_theme_accent(unsigned int rgb)
 int config_update_wifi_backend(int backend)
 {
     struct FbdeskConfig c;
-    if (backend < 0 || backend > 2)
+    if (backend < 0 || backend > 1)
         return -1;
     config_load(&c);
     c.has_wifi_backend = 1;

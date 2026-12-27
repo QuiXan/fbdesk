@@ -60,6 +60,7 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
 ![wifi](docs/screenshots/wifi.png)
 ![wifi scroll](docs/screenshots/wifi-scroll.png)
 ![wifi password](docs/screenshots/wifi-password.png)
+![wifi hidden](docs/screenshots/wifi-hidden.png)
 ![display settings](docs/screenshots/settings-display.png)
 ![system settings](docs/screenshots/settings-system.png)
 ![calibrated home](docs/screenshots/home-calibrated.png)
@@ -171,7 +172,7 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
   - `bar_height`：顶部栏高度百分比（4–10）；
   - `status_margin_left` / `status_margin_right`：状态栏左右内边距百分比（0–15）；
   - `theme_accent`：强调色（`0xRRGGBB`，也可写 `#RRGGBB`）；
-  - `wifi_backend`：WiFi 后端（0 = `wpa_cli`，1 = `iwctl`，2 = `nmcli`）；
+  - `wifi_backend`：WiFi 后端（0 = `wpa_cli`，1 = `iwctl`）；
   - `language`：界面语言（0 = English，1 = 简体中文）。
   设置里改亮度、熄屏时间、栏高或状态栏边距、完成校准都会保留其它字段；启动时自动加载，
   但 `--brightness` 命令行选项优先于配置里的亮度。
@@ -227,13 +228,19 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
     （`English` / `中文`，默认 English），点击在英语和简体中文间切换，结果写入
     `language`（0 = English，1 = 简体中文）。
   - `wifi` 卡片右侧显示当前 SSID 和 WiFi 开关；点开关只切换开关，点卡片其余
-    位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl`、`nmcli` 三个后端，未配置时
-    自动选择第一个可用后端，选择结果写入 `wifi_backend`。
-  - `wifi` 页有 `wpa_cli`/`iwctl`/`nmcli` 三个后端按钮和 `scan` 按钮，下面列出
-    扫描到的网络（较大字号 SSID、信号、开放/加密，当前连接带强调色边框）。
-    条目超过可视行数时右侧显示可拖动的滚动滑块。点网络连接：开放网络直接连，
-    加密网络弹出密码输入，复用独立屏幕键盘；按 `enter` 连接，`back` 取消。
-    无可用后端或扫描失败时页面显示原因。
+    位置进入 `wifi` 页。支持 `wpa_cli`、`iwctl` 两个后端，未配置时自动选择
+    第一个可用后端，选择结果写入 `wifi_backend`。
+  - `wifi` 页顶部有两个后端按钮和 WiFi 开关；`scan` 按钮左侧是 `hidden`
+    （隐藏网络）按钮，下面列出扫描到的网络（较大字号 SSID、信号、开放/加密，
+    当前连接带强调色边框）。条目超过可视行数时右侧显示可拖动的滚动滑块。
+    点网络连接：开放网络直接连，加密网络弹出密码输入，复用独立屏幕键盘；
+    按 `enter` 连接，`back` 取消。无可用后端或扫描失败时页面显示原因。
+  - 点 `hidden` 进入隐藏网络页：可输入 SSID，选择 `open`/`wpa`，输入密码并
+    连接；`wpa_cli` 会设置 `scan_ssid=1`，`iwctl` 使用 `connect-hidden`。
+    隐藏网络为开放网络时不显示密码框。
+  - 连接已有网络时复用 `wpa_supplicant` 中已有的 network id，不重复添加；
+    只有新增网络、切换安全类型或隐藏网络需要设置 `scan_ssid` 时才写
+    `wpa_supplicant.conf`，避免反复重写配置文件。
   - `display` 页把亮度、`screen off`、`bar height`、`status margin` 和
     `accent` 分成五张独立的带边框卡片。`accent` 可在 blue、green、violet、
     amber 间切换，结果写入 `theme_accent`；配置文件也可用 `0xRRGGBB`
@@ -416,7 +423,7 @@ src/ui.c         主页/设置/锁屏/状态栏/电源菜单与触摸分发
 src/home.c       主页 app 注册表和自适应网格布局
 src/terminal.c   终端标签、pty、VT 渲染、滚动和终端触摸
 src/keyboard.c   独立屏幕键盘模块（终端和 WiFi 密码输入共用）
-src/wifi.c       WiFi 后端探测、状态、扫描、连接和密码/SSID 解析
+src/wifi.c       WiFi 后端探测、状态、扫描、连接、隐藏网络与密码/SSID 解析
 src/theme.c      主题调色板（`fb_theme`）和强调色预设
 src/ui_kit.c     公共控件（标题栏、卡片、按钮、开关、滑块）
 src/sysinfo.c    亮度、电池、IPv4 自动发现
