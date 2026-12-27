@@ -260,8 +260,8 @@ DEBIAN_MIRROR=https://deb.debian.org/debian MUSL_VERSION=1.2.6-2 make musl
     `/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml` 中已保存的
     WPA2/WPA3 PSK 网络同步到 wpa_supplicant，并优先选择
     `IsMostRecentlyConnected` 网络，因此启动或重新打开 WiFi 后会自动连接。
-  - 已保存网络短按直接使用已有密码连接；长按约 600ms 才进入密码页，用于
-    修改密码。未保存的加密网络短按仍会要求输入密码；长按修改密码只更新
+  - 已保存网络短按直接使用已有密码连接；长按约 600ms 达到阈值时立即进入
+    密码页（不等松开），用于修改密码。未保存的加密网络短按仍会要求输入密码；长按修改密码只更新
     wpa_supplicant 的已保存网络，不直接改写 Android 的 WifiConfigStore.xml。
   - `wifi` 页顶部有两个后端按钮和 WiFi 开关；`scan` 按钮左侧是 `hidden`
     （隐藏网络）按钮，下面列出扫描到的网络（较大字号 SSID、信号、开放/加密，

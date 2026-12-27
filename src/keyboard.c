@@ -173,7 +173,7 @@ static void draw_keyboard(struct Ui *ui, struct Gfx *g)
         int tw, tx, ty, use_fs = fs;
 
         gfx_round_rect(g, kr->r.x, kr->r.y, kr->r.w, kr->r.h,
-                       max_int(3, ui->key_h / 12), kc);
+                       ui_radius(ui), kc);
         if (d->label[0] == ' ' || !d->label[0])
             continue;
         while (use_fs > 1 && gfx_text_width(d->label, use_fs) > kr->r.w - 6 * ui->u)

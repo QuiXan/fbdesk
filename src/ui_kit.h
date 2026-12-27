@@ -18,5 +18,8 @@ void ui_kit_slider(struct Gfx *g, int x, int y, int w, int th,
 void ui_kit_power_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
                          const char *label, int disabled, int accent,
                          int selected);
+void ui_kit_power_button_square(struct Ui *ui, struct Gfx *g,
+                                const struct Rect *r, const char *label,
+                                int disabled, int style, int selected);
 
 #endif

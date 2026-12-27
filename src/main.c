@@ -20,7 +20,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define FBDESK_VERSION "0.39"
+#define FBDESK_VERSION "0.40"
 
 static volatile sig_atomic_t g_stop;
 
@@ -473,6 +473,7 @@ desktop_loop:
         }
         if (wake_delay_ms > 0)
             usleep((useconds_t)wake_delay_ms * 1000);
+        ui_long_press_tick(&ui);
         if (ui.dirty_valid && !ui.screen_off) {
             long long t = mono_ms();
             /* Coalesce touch-move storms and cap redraws at ~60 fps.  Only
@@ -530,6 +531,8 @@ desktop_loop:
                           (ui.dirty_valid ? 5 :
                            (ui_cursor_blink_active(&ui) ? 50 : 200));
             int pk_rem = power_key_remaining_ms(&pk);
+            if (ui.active_ctl == CTL_WIFI_NET && !ui.screen_off)
+                timeout = 20;
             if (pk_rem >= 0 && pk_rem < timeout)
                 timeout = pk_rem;
             if (timeout < 1)

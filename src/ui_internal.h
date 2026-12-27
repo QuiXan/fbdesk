@@ -8,7 +8,13 @@
 #define KB_ROWS 6
 #define KB_COLS 13
 #define SLIDER_TH_U 24
+#define UI_RADIUS_U 8
 #define ACTIVE_TAB(ui) (&(ui)->tabs[(ui)->active_tab])
+
+static inline int ui_radius(const struct Ui *ui)
+{
+    return UI_RADIUS_U * ui->u;
+}
 
 static inline uint32_t col(struct Gfx *g, int r, int gc, int b)
 {

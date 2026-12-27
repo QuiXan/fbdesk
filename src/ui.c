@@ -662,7 +662,7 @@ static void render_home(struct Ui *ui, struct Gfx *g)
     const struct HomeApp *apps;
     int count, i, gy0, gy1;
     int u = ui->u;
-    int rad = 16 * u;
+    int rad = ui_radius(ui);
     uint32_t label = theme_col(g, &fb_theme.fg);
     uint32_t border = theme_col(g, &fb_theme.bright);
 
@@ -942,6 +942,19 @@ static void wifi_begin_password(struct Ui *ui, int idx)
     ui_mark_all(ui);
 }
 
+
+void ui_long_press_tick(struct Ui *ui)
+{
+    if (ui->screen != SCR_SETTINGS || ui->settings_page != 3 ||
+        ui->screen_off || ui->active_ctl != CTL_WIFI_NET ||
+        ui->active_key < 0 || ui->active_key >= ui->wifi_count)
+        return;
+    if (ui_now_ms() - ui->wifi_net_press_ms < 600)
+        return;
+    wifi_begin_password(ui, ui->active_key);
+    ui_mark_all(ui);
+}
+
 static void wifi_ssid_copy(char *dst, size_t n, const char *src,
                            int scale, int maxw);
 
@@ -1012,7 +1025,7 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
     int scan_w = 36 * u, scan_h = 22 * u;
     int list_y, row_h, row_gap = 4 * u, max_rows, i;
     int ssid_fs = max_int(2, u + 1), meta_fs = max_int(2, u);
-    int sb_w = max_int(8, 8 * u), sb_gap = max_int(2, u);
+    int sb_w = ui_radius(ui), sb_gap = max_int(2, u);
     int backend = ui->wifi_backend;
     int available = backend >= 0 && wifi_backend_available(backend);
     char status[64];
@@ -1286,9 +1299,9 @@ static void render_settings_wifi(struct Ui *ui, struct Gfx *g)
             ui->wifi_scroll_thumb_rect.w = sb_w;
             ui->wifi_scroll_thumb_rect.h = thumb_h;
             gfx_round_rect(g, x0 + w - sb_w, list_y, sb_w, track_h,
-                           max_int(4, 2 * u), theme_col(g, &fb_theme.track));
+                           ui_radius(ui), theme_col(g, &fb_theme.track));
             gfx_round_rect(g, x0 + w - sb_w, thumb_y, sb_w, thumb_h,
-                           max_int(4, 2 * u), theme_col(g, &fb_theme.accent));
+                           ui_radius(ui), theme_col(g, &fb_theme.accent));
         }
     }
 }
@@ -1507,7 +1520,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
         ui_kit_slider(g, track_x0, row_y, track_w, th, fillw, knob_x,
                          u, theme_col(g, &fb_theme.bright));
     } else {
-        gfx_round_rect(g, track_x0, row_y, track_w, th, max_int(4, 2 * u),
+        gfx_round_rect(g, track_x0, row_y, track_w, th, ui_radius(ui),
                        theme_col(g, &fb_theme.track));
     }
     y += 68 * u + gap;
@@ -1523,7 +1536,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
              y + cp, T(timeout_labels[cur_idx]), u, accent);
     row_y = y + cp + 24 * u;
     span = w - 2 * cp;
-    seg_gap = max_int(4, 2 * u);
+    seg_gap = ui_radius(ui);
     seg_w = (span - seg_gap * (TIMEOUT_STOPS - 1)) / TIMEOUT_STOPS;
     ui->timeout_x0 = inner_x;
     ui->timeout_x1 = right;
@@ -1537,7 +1550,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
         int sx = inner_x + i * (seg_w + seg_gap);
         uint32_t sc = (i == cur_idx) ? theme_col(g, &fb_theme.accent) :
                                       theme_col(g, &fb_theme.track_off);
-        gfx_round_rect(g, sx, row_y, seg_w, th, max_int(4, 2 * u), sc);
+        gfx_round_rect(g, sx, row_y, seg_w, th, ui_radius(ui), sc);
         text_center(g, sx + seg_w / 2, row_y + th + 8 * u,
                     T(timeout_labels[i]), ls, i == cur_idx ? fg : dim);
     }
@@ -1634,7 +1647,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     ui->margin_slider_rect.w = track_x1 - track_x0;
     ui->margin_slider_rect.h = th;
     track_w = track_x1 - track_x0;
-    gfx_round_rect(g, track_x0, row_y, track_w, th, max_int(4, 2 * u),
+    gfx_round_rect(g, track_x0, row_y, track_w, th, ui_radius(ui),
                    theme_col(g, &fb_theme.track));
     if (track_w > th) {
         int half = (track_w - th) / 2;
@@ -1645,14 +1658,14 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
         int lw = lk + th - track_x0;
         int rw = track_x1 - rk;
         if (lw > 0)
-            gfx_round_rect(g, track_x0, row_y, lw, th, max_int(4, 2 * u),
+            gfx_round_rect(g, track_x0, row_y, lw, th, ui_radius(ui),
                            theme_col(g, &fb_theme.accent));
         if (rw > 0)
-            gfx_round_rect(g, rk, row_y, rw, th, max_int(4, 2 * u),
+            gfx_round_rect(g, rk, row_y, rw, th, ui_radius(ui),
                            theme_col(g, &fb_theme.accent));
-        gfx_round_rect(g, lk, row_y, th, th, max_int(4, 2 * u),
+        gfx_round_rect(g, lk, row_y, th, th, ui_radius(ui),
                        theme_col(g, &fb_theme.bright));
-        gfx_round_rect(g, rk, row_y, th, th, max_int(4, 2 * u),
+        gfx_round_rect(g, rk, row_y, th, th, ui_radius(ui),
                        theme_col(g, &fb_theme.bright));
     }
     y += 68 * u + gap;
@@ -1680,7 +1693,7 @@ static void render_settings_display(struct Ui *ui, struct Gfx *g)
     if (right - th - 12 * u > inner_x + th + 12 * u)
         gfx_round_rect(g, inner_x + th + 12 * u, row_y,
                        right - th - inner_x - 2 * th - 24 * u, th,
-                       max_int(4, 8 * u), theme_col(g, &fb_theme.accent));
+                       ui_radius(ui), theme_col(g, &fb_theme.accent));
 }
 
 static int wrapped_line_count(const char *s, int maxw, int scale)
@@ -1806,7 +1819,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
     int u = ui->u, w = ui->w, h = ui->h;
     int bw = w * 82 / 100;
     int pad = 16 * u, gap = 10 * u;
-    int btn_h = 28 * u, btn_gap = 6 * u;
+    int btn_h = 28 * u;
     int bfs = max_int(1, u + (u >= 2 ? 1 : 0));
     int title_h = 16 * bfs;
     int box_h, x, y, by;
@@ -1819,27 +1832,29 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         };
         int i;
         int lock_disabled = !ui->lockscreen_enabled || ui->screen == SCR_LOCK;
+        int sq = (bw - 2 * pad - gap) / 2;
+        static const int styles[4] = { 0, 0, 1, 2 };
 
-        box_h = 2 * pad + title_h + gap + 4 * btn_h + 3 * btn_gap;
+        box_h = 2 * pad + title_h + gap + 2 * sq + gap;
         x = (w - bw) / 2;
         y = (h - box_h) / 2;
         ui->pwr_panel.x = x;
         ui->pwr_panel.y = y;
         ui->pwr_panel.w = bw;
         ui->pwr_panel.h = box_h;
-        gfx_round_rect(g, x, y, bw, box_h, 8 * u, theme_col(g, &fb_theme.panel));
+        gfx_round_rect(g, x, y, bw, box_h, ui_radius(ui), theme_col(g, &fb_theme.panel));
         text_center(g, w / 2, y + pad, T("power"), bfs, fg);
         by = y + pad + title_h + gap;
         for (i = 0; i < 4; i++) {
-            ui->pwr_btn[i].x = x + pad;
-            ui->pwr_btn[i].y = by;
-            ui->pwr_btn[i].w = bw - 2 * pad;
-            ui->pwr_btn[i].h = btn_h;
-            ui_kit_power_button(ui, g, &ui->pwr_btn[i], T(labels[i]),
-                              i == 0 && lock_disabled, 0,
+            int col = i % 2;
+            ui->pwr_btn[i].x = x + pad + col * (sq + gap);
+            ui->pwr_btn[i].y = by + (i / 2) * (sq + gap);
+            ui->pwr_btn[i].w = sq;
+            ui->pwr_btn[i].h = sq;
+            ui_kit_power_button_square(ui, g, &ui->pwr_btn[i], T(labels[i]),
+                              i == 0 && lock_disabled, styles[i],
                               ui->active_ctl == CTL_PWR_BTN &&
                               ui->active_key == i);
-            by += btn_h + btn_gap;
         }
     } else {
         const char *q = ui->power_menu == 2 ? T("reboot?") : T("power off?");
@@ -1852,7 +1867,7 @@ static void draw_power_menu(struct Ui *ui, struct Gfx *g)
         ui->pwr_panel.y = y;
         ui->pwr_panel.w = bw;
         ui->pwr_panel.h = box_h;
-        gfx_round_rect(g, x, y, bw, box_h, 8 * u, theme_col(g, &fb_theme.panel));
+        gfx_round_rect(g, x, y, bw, box_h, ui_radius(ui), theme_col(g, &fb_theme.panel));
         text_center(g, w / 2, y + pad, q, bfs, fg);
         by = y + pad + title_h + gap;
         btn_w = (bw - 2 * pad - gap) / 2;
@@ -2903,12 +2918,11 @@ void ui_touch_up(struct Ui *ui, int x, int y)
             const struct WifiNetwork *net = &ui->wifi_networks[key];
             int saved = ui->wifi_backend >= 0 &&
                         wifi_network_saved(ui->wifi_backend, net->ssid);
-            long long held = ui_now_ms() - ui->wifi_net_press_ms;
 
             ui->wifi_selected_net = key;
             ui->wifi_password_len = 0;
             ui->wifi_password[0] = 0;
-            if (held >= 600 || (net->secured && !saved))
+            if (net->secured && !saved)
                 wifi_begin_password(ui, key);
             else
                 wifi_connect_selected(ui);

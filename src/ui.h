@@ -240,6 +240,7 @@ void ui_touch_up(struct Ui *ui, int x, int y);
 /* Hardware power key: toggle screen off/on (also releases a blank panel). */
 void ui_power_key(struct Ui *ui);
 void ui_power_menu_open(struct Ui *ui);
+void ui_long_press_tick(struct Ui *ui);
 /* updates clock/network/battery state; returns 1 if the picture changed */
 int ui_tick(struct Ui *ui, time_t now);
 void ui_render(struct Ui *ui, struct Gfx *g);

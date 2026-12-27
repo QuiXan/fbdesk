@@ -7,7 +7,7 @@
 void ui_kit_slider(struct Gfx *g, int x, int y, int w, int th,
                    int fillw, int knob_x, int u, uint32_t handle)
 {
-    int rad = max_int(4, u * 2);
+    int rad = UI_RADIUS_U * u;
 
     gfx_round_rect(g, x, y, w, th, rad, theme_col(g, &fb_theme.track));
     if (fillw > 0)
@@ -62,7 +62,7 @@ void ui_kit_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
     int fs = u;
     int tw = gfx_text_width(label, fs);
 
-    gfx_round_rect(g, r->x, r->y, r->w, r->h, 8 * u, bg);
+    gfx_round_rect(g, r->x, r->y, r->w, r->h, ui_radius(ui), bg);
     gfx_text(g, r->x + (r->w - tw) / 2, r->y + (r->h - 16 * fs) / 2,
              label, fs, fg);
 }
@@ -70,7 +70,7 @@ void ui_kit_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
 void ui_kit_card(struct Ui *ui, struct Gfx *g, const struct Rect *r,
                  int active)
 {
-    int rad = max_int(8, 8 * ui->u);
+    int rad = ui_radius(ui);
     int bw = max_int(2, ui->u);
     uint32_t border = active ? theme_col(g, &fb_theme.accent) :
                                theme_col(g, &fb_theme.border);
@@ -85,7 +85,7 @@ void ui_kit_switch(struct Ui *ui, struct Gfx *g, int sx, int sy,
                    int sw, int sh, int on)
 {
     int knob = 16 * ui->u;
-    int rad = max_int(4, 2 * ui->u);
+    int rad = ui_radius(ui);
     int kx;
 
     if (on) {
@@ -102,9 +102,10 @@ void ui_kit_switch(struct Ui *ui, struct Gfx *g, int sx, int sy,
                         col(g, 160, 170, 180));
 }
 
-void ui_kit_power_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
-                         const char *label, int disabled, int accent,
-                         int selected)
+static void power_button_draw(struct Ui *ui, struct Gfx *g,
+                              const struct Rect *r, const char *label,
+                              int disabled, int style, int selected,
+                              int radius)
 {
     int bfs = max_int(1, ui->u + (ui->u >= 2 ? 1 : 0));
     uint32_t bg, fg;
@@ -115,12 +116,32 @@ void ui_kit_power_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
     } else if (selected) {
         bg = theme_col(g, &fb_theme.accent_hi);
         fg = theme_col(g, &fb_theme.white);
+    } else if (style == 2) {
+        bg = theme_col(g, &fb_theme.danger);
+        fg = theme_col(g, &fb_theme.white);
+    } else if (style == 1) {
+        bg = theme_col(g, &fb_theme.accent);
+        fg = theme_col(g, &fb_theme.bright);
     } else {
-        bg = accent ? theme_col(g, &fb_theme.accent) :
-                      theme_col(g, &fb_theme.control);
+        bg = theme_col(g, &fb_theme.control);
         fg = theme_col(g, &fb_theme.bright);
     }
-    gfx_round_rect(g, r->x, r->y, r->w, r->h, max_int(6, 8 * ui->u), bg);
+    gfx_round_rect(g, r->x, r->y, r->w, r->h, radius, bg);
     text_center(g, r->x + r->w / 2,
                 r->y + (r->h - 16 * bfs) / 2, label, bfs, fg);
+}
+
+void ui_kit_power_button(struct Ui *ui, struct Gfx *g, const struct Rect *r,
+                         const char *label, int disabled, int style,
+                         int selected)
+{
+    power_button_draw(ui, g, r, label, disabled, style, selected,
+                      ui_radius(ui));
+}
+
+void ui_kit_power_button_square(struct Ui *ui, struct Gfx *g,
+                                const struct Rect *r, const char *label,
+                                int disabled, int style, int selected)
+{
+    power_button_draw(ui, g, r, label, disabled, style, selected, 0);
 }

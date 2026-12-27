@@ -446,7 +446,7 @@ static void draw_term_scrollbar(struct Ui *ui, struct Gfx *g)
         return;
     if (ACTIVE_TAB(ui)->hist_view <= 0 && !ui->term_sb_drag)
         return;
-    rad = w / 2;
+    rad = UI_RADIUS_U * ui->u;
     gfx_round_rect(g, x, y, w, h, rad, track);
     th = term_sb_thumb_h(ui);
     if (th > 0)
@@ -520,11 +520,11 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
         ui->tab_close_rect[i].w = close_w;
         ui->tab_close_rect[i].h = tab_h2;
         gfx_round_rect(g, x + u, tab_y, tab_w - 2 * u, tab_h2,
-                       max_int(4, 5 * u), bg);
+                       ui_radius(ui), bg);
         if (close_sel) {
             int hs = min_int(close_w, tab_h2 - 4 * u);
             gfx_round_rect(g, close_x, tab_y + (tab_h2 - hs) / 2, close_w,
-                           hs, max_int(4, 5 * u), theme_col(g, &fb_theme.accent));
+                           hs, ui_radius(ui), theme_col(g, &fb_theme.accent));
         }
         snprintf(label, sizeof(label), "term %d", i + 1);
         gfx_text(g, label_x, tab_y + (tab_h2 - 16 * tab_fs) / 2,
@@ -549,7 +549,7 @@ static void render_tab_bar(struct Ui *ui, struct Gfx *g)
         if (fs > u + 2)
             fs = u + 2;
         gfx_round_rect(g, ui->tab_add_rect.x, ui->tab_add_rect.y, add_w,
-                       add_h, max_int(4, 8 * u), bg);
+                       add_h, ui_radius(ui), bg);
         text_center(g, ui->tab_add_rect.x + add_w / 2,
                     ui->tab_add_rect.y + (add_h - 16 * fs) / 2, "+", fs,
                     disabled ? col(g, 110, 122, 136) :
@@ -625,7 +625,7 @@ void terminal_render_tab_close_confirm(struct Ui *ui, struct Gfx *g)
     ui->tab_confirm_panel.y = y;
     ui->tab_confirm_panel.w = bw;
     ui->tab_confirm_panel.h = box_h;
-    gfx_round_rect(g, x, y, bw, box_h, 8 * u, theme_col(g, &fb_theme.panel));
+    gfx_round_rect(g, x, y, bw, box_h, ui_radius(ui), theme_col(g, &fb_theme.panel));
     text_center(g, w / 2, y + pad, "close running tab?", u, fg);
     by = y + pad + title_h + gap;
     btn_w = (bw - 2 * pad - gap) / 2;
